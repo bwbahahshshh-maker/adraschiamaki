@@ -1,64 +1,35 @@
-<!DOCTYPE html>
+import os
+from flask import Flask, Response
+
+app = Flask(__name__)
+
+HTML_PAGE = """<!DOCTYPE html>
 <html lang="uz">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Adraschi Amaki — Milliy Matolar va Kiyimlar</title>
+  <title>Adraschi Amaki - Milliy Matolar va Kiyimlar</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet" />
   <style>
-    :root {
-      --bg-cream: #FAF6F0;
-      --bg-card: #FFFDF9;
-      --bg-soft: #F3ECE0;
-      --text-main: #2A1F18;
-      --text-muted: #6E5C4F;
-      --accent-amber: #B45309;
-      --accent-amber-dark: #92400E;
-      --accent-red: #DC2626;
-      --border-warm: #E5D8C5;
-    }
-
-    * {
-      box-sizing: border-box;
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #FAF6F0;
+      color: #2A1F18;
       -webkit-tap-highlight-color: transparent;
     }
-
-    html, body {
-      margin: 0;
-      padding: 0;
-      background-color: var(--bg-cream);
-      color: var(--text-main);
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-      overflow-x: hidden;
-      -webkit-user-select: none;
-      -moz-user-select: none;
-      -ms-user-select: none;
-      user-select: none;
-    }
-
-    input, textarea, select {
-      -webkit-user-select: text;
-      -moz-user-select: text;
-      -ms-user-select: text;
-      user-select: text;
-    }
-
     .font-display {
-      font-family: 'Playfair Display', Georgia, serif;
+      font-family: 'Playfair Display', serif;
     }
-
     .ikat-pattern {
-      background-color: var(--bg-soft);
-      background-image:
-        radial-gradient(circle at 12px 12px, rgba(180, 83, 9, 0.08) 2px, transparent 0),
-        radial-gradient(circle at 36px 36px, rgba(217, 119, 6, 0.08) 2px, transparent 0);
+      background-color: #FFFDF9;
+      background-image: radial-gradient(circle at 12px 12px, rgba(180, 83, 9, 0.08) 2px, transparent 0),
+                        radial-gradient(circle at 36px 36px, rgba(13, 148, 136, 0.08) 2px, transparent 0);
       background-size: 48px 48px;
     }
-
     .no-scrollbar::-webkit-scrollbar {
       display: none;
     }
@@ -69,274 +40,178 @@
   </style>
 </head>
 <body class="min-h-screen pb-24">
-  <div id="app" class="max-w-md mx-auto min-h-screen bg-[#FAF6F0] relative shadow-sm">
-    <!-- Top Header -->
-    <header class="sticky top-0 z-30 bg-[#FFFDF9]/95 backdrop-blur border-b border-[#E5D8C5] px-4 py-3 flex items-center justify-between">
-      <div class="flex items-center gap-2.5 min-w-0">
-        <div class="w-9 h-9 rounded-xl bg-amber-700 text-[#FFFDF9] flex items-center justify-center font-display font-bold text-base shrink-0 shadow-xs">
-          AA
-        </div>
-        <div class="min-w-0">
-          <div class="font-display font-bold text-base leading-tight text-[#2A1F18] truncate" id="brandTitle">
-            Adraschi Amaki
-          </div>
-          <div class="text-[11px] text-[#6E5C4F] truncate" id="brandSubtitle">
-            Milliy matolar va kiyimlar
-          </div>
-        </div>
+  <header class="sticky top-0 z-30 bg-[#FFFDF9]/95 backdrop-blur border-b border-[#E5D8C5]">
+    <div class="max-w-xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <h1 id="brandTitle" class="font-display text-lg font-bold text-[#2A1F18] truncate">Adraschi Amaki</h1>
+        <p id="brandSubtitle" class="text-[11px] text-[#6E5C4F] truncate">Milliy matolar va kiyimlar</p>
       </div>
-
-      <div class="flex items-center gap-1.5 shrink-0">
-        <select id="langSelect" aria-label="Tilni tanlash" class="bg-[#F3ECE0] border border-[#E5D8C5] text-[#2A1F18] text-xs font-semibold rounded-lg px-2 py-1.5 outline-none">
-          <option value="uz">UZ</option>
-          <option value="kir">ЎЗБ</option>
-          <option value="ru">RU</option>
-          <option value="en">EN</option>
+      <div class="flex items-center gap-2 shrink-0">
+        <select id="langSelect" aria-label="Language" class="bg-[#FAF6F0] border border-[#E5D8C5] rounded-xl px-2.5 py-1.5 text-xs font-bold text-[#2A1F18] outline-none">
+          <option value="uz">O'z</option>
+          <option value="kir">Кил</option>
+          <option value="ru">Рус</option>
+          <option value="en">Eng</option>
         </select>
-
-        <button id="openAdminBtn" type="button" class="bg-[#F3ECE0] hover:bg-[#E7DCC9] border border-[#E5D8C5] text-[#2A1F18] text-xs font-semibold rounded-lg px-2.5 py-1.5 transition">
+        <button id="openAdminBtn" type="button" class="px-3 py-1.5 rounded-xl bg-[#F3ECE0] hover:bg-[#E7DCC9] border border-[#E5D8C5] text-xs font-bold text-[#2A1F18]">
           Admin
         </button>
       </div>
-    </header>
-
-    <!-- Main Content Area -->
-    <main id="mainContent" class="px-4 pt-4 space-y-5"></main>
-
-    <!-- Bottom Navigation -->
-    <nav class="fixed bottom-0 left-0 right-0 z-30 bg-[#FFFDF9] border-t border-[#E5D8C5]">
-      <div class="max-w-md mx-auto grid grid-cols-4 py-1.5 px-1">
-        <button data-tab="catalog" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-xs font-semibold transition" type="button">
-          <span class="text-base leading-none mb-1">🧵</span>
-          <span class="nav-label">Katalog</span>
-        </button>
-
-        <button data-tab="news" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-xs font-semibold transition relative" type="button">
-          <span class="text-base leading-none mb-1">📰</span>
-          <span class="nav-label">Yangiliklar</span>
-          <span id="newsBadgeDot" class="hidden absolute top-1 right-6 w-2 h-2 rounded-full bg-red-600"></span>
-        </button>
-
-        <button data-tab="cart" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-xs font-semibold transition relative" type="button">
-          <span class="text-base leading-none mb-1">🛍️</span>
-          <span class="nav-label">Savatcha</span>
-          <span id="cartCountBadge" class="hidden absolute top-0.5 right-4 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-700 text-white text-[10px] font-bold flex items-center justify-center">0</span>
-        </button>
-
-        <button data-tab="about" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-xs font-semibold transition" type="button">
-          <span class="text-base leading-none mb-1">🏪</span>
-          <span class="nav-label">Biz haqimizda</span>
-        </button>
-      </div>
-    </nav>
-
-    <!-- Onboarding Modal (1-kirish uchun) -->
-    <div id="onboardingModal" class="hidden fixed inset-0 z-50 bg-[#2A1F18]/50 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-4">
-      <div class="w-full max-w-md bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl p-5 shadow-xl space-y-4">
-        <div class="text-center space-y-1">
-          <div class="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-amber-100 text-amber-800 text-xl mb-1">✨</div>
-          <h2 id="onboardTitle" class="font-display text-xl font-bold text-[#2A1F18]">Xush Kelibsiz!</h2>
-          <p id="onboardDesc" class="text-xs text-[#6E5C4F]">Adraschi Amaki milliy matolar va kiyimlar do'koni yo'riqnomasi</p>
-        </div>
-
-        <div class="space-y-2.5 text-xs">
-          <div class="p-3 rounded-xl bg-[#FAF6F0] border border-[#E5D8C5]">
-            <div id="step1Title" class="font-bold text-[#2A1F18] mb-0.5">1. Metr / Donasini Tanlang</div>
-            <div id="step1Desc" class="text-[#6E5C4F]">Matolar metrda, kiyimlar esa donalab sotiladi. O'zingizga kerakli miqdorni belgilang.</div>
-          </div>
-
-          <div class="p-3 rounded-xl bg-[#FFFDF9] border border-[#E5D8C5]">
-            <div id="step2Title" class="font-bold text-[#2A1F18] mb-0.5">2. Savatchaga Qo'shing</div>
-            <div id="step2Desc" class="text-[#6E5C4F]">Tanlagan mahsulotlaringiz savatcha bo'limiga yig'ilib boradi.</div>
-          </div>
-
-          <div class="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
-            <div id="step3Title" class="font-bold text-[#2A1F18] mb-0.5">3. Sotuvchiga Yuboring</div>
-            <div id="step3Desc" class="text-[#6E5C4F]">Bitta tugmani bosish orqali buyurtmangiz tayyor holda sotuvchining Telegram chatiga boradi!</div>
-          </div>
-        </div>
-
-        <button id="closeOnboardingBtn" type="button" class="w-full py-3 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-semibold text-sm transition">
-          Boshlash
-        </button>
-      </div>
     </div>
+  </header>
 
-    <!-- Latest News Popup Modal (2-kirish va undan keyingi kirishlar uchun) -->
-    <div id="latestNewsModal" class="hidden fixed inset-0 z-50 bg-[#2A1F18]/55 backdrop-blur-[1px] flex items-center justify-center p-4">
-      <div class="w-full max-w-md bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl p-5 shadow-2xl space-y-3.5">
-        <div class="flex items-center justify-between gap-2">
-          <span id="latestNewsBadge" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-200">
-            So'nggi yangilik
-          </span>
-          <span id="latestNewsDate" class="text-[11px] text-[#6E5C4F]"></span>
+  <main id="mainContent" class="max-w-xl mx-auto px-4 pt-4 space-y-4"></main>
+
+  <nav class="fixed bottom-0 inset-x-0 z-30 bg-[#FFFDF9]/95 backdrop-blur border-t border-[#E5D8C5]">
+    <div class="max-w-xl mx-auto px-2 py-1.5 grid grid-cols-4 gap-1">
+      <button type="button" data-tab="catalog" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-xs font-semibold transition">
+        <span>🧵</span>
+        <span class="nav-label text-[11px] mt-0.5">Katalog</span>
+      </button>
+      <button type="button" data-tab="news" class="nav-btn relative flex flex-col items-center justify-center py-1.5 rounded-xl text-xs font-semibold transition">
+        <span>📰</span>
+        <span class="nav-label text-[11px] mt-0.5">Yangiliklar</span>
+        <span id="newsBadgeDot" class="hidden absolute top-1 right-6 w-2 h-2 rounded-full bg-amber-600"></span>
+      </button>
+      <button type="button" data-tab="cart" class="nav-btn relative flex flex-col items-center justify-center py-1.5 rounded-xl text-xs font-semibold transition">
+        <span>🛍️</span>
+        <span class="nav-label text-[11px] mt-0.5">Savatcha</span>
+        <span id="cartCountBadge" class="hidden absolute top-0.5 right-4 min-w-[18px] h-[18px] px-1 rounded-full bg-[#DC2626] text-white text-[10px] font-extrabold flex items-center justify-center">0</span>
+      </button>
+      <button type="button" data-tab="about" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-xs font-semibold transition">
+        <span>🏪</span>
+        <span class="nav-label text-[11px] mt-0.5">Biz haqimizda</span>
+      </button>
+    </div>
+  </nav>
+
+  <div id="toastBox" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#2A1F18] text-white text-xs font-bold shadow-lg"></div>
+
+  <div id="onboardingModal" class="hidden fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+    <div class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl max-w-md w-full p-5 space-y-4">
+      <div>
+        <h2 id="onboardTitle" class="font-display text-xl font-bold text-[#2A1F18]">Xush Kelibsiz!</h2>
+        <p id="onboardDesc" class="text-xs text-[#6E5C4F] mt-1">Adraschi Amaki milliy matolar va kiyimlar do'koni yo'riqnomasi</p>
+      </div>
+      <div class="space-y-2.5 text-xs">
+        <div class="p-3 rounded-xl bg-[#FAF6F0] border border-[#E5D8C5]">
+          <div id="step1Title" class="font-bold text-[#2A1F18]">1. Metr / Donasini Tanlang</div>
+          <div id="step1Desc" class="text-[#6E5C4F] mt-0.5">Matolar metrda, kiyimlar esa donalab sotiladi.</div>
         </div>
-
-        <div class="space-y-1.5">
-          <div class="text-[11px] font-semibold text-amber-800" id="latestNewsGreet"></div>
-          <h3 id="latestNewsTitle" class="font-display text-lg font-bold text-[#2A1F18] leading-snug"></h3>
-          <p id="latestNewsText" class="text-xs text-[#6E5C4F] leading-relaxed"></p>
+        <div class="p-3 rounded-xl bg-[#FAF6F0] border border-[#E5D8C5]">
+          <div id="step2Title" class="font-bold text-[#2A1F18]">2. Savatchaga Qo'shing</div>
+          <div id="step2Desc" class="text-[#6E5C4F] mt-0.5">Tanlagan mahsulotlaringiz savatcha bo'limiga yig'ilib boradi.</div>
         </div>
-
-        <div id="latestNewsColorRow" class="hidden pt-2 border-t border-[#F3ECE0] flex items-center gap-2 text-xs font-medium text-[#2A1F18]">
-          <span id="latestNewsColorDot" class="w-4 h-4 rounded-full border border-black/20 shrink-0"></span>
-          <span id="latestNewsColorLabel"></span>
-        </div>
-
-        <div class="flex gap-2 pt-1">
-          <button id="goToNewsTabBtn" type="button" class="w-1/2 py-2.5 rounded-xl bg-[#F3ECE0] hover:bg-[#E7DCC9] text-[#2A1F18] text-xs font-bold transition">
-            Barcha yangiliklar
-          </button>
-          <button id="closeLatestNewsBtn" type="button" class="w-1/2 py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold transition">
-            Tushunarli
-          </button>
+        <div class="p-3 rounded-xl bg-[#FAF6F0] border border-[#E5D8C5]">
+          <div id="step3Title" class="font-bold text-[#2A1F18]">3. Sotuvchiga Yuboring</div>
+          <div id="step3Desc" class="text-[#6E5C4F] mt-0.5">Buyurtmangizni Telegram yoki Instagram orqali yuboring!</div>
         </div>
       </div>
+      <button id="closeOnboardingBtn" type="button" class="w-full py-2.5 rounded-xl bg-amber-700 text-white text-xs font-bold">Boshlash</button>
     </div>
+  </div>
 
-    <!-- Center Instagram Copied & Send Prompt Modal -->
-    <div id="igOrderModal" class="hidden fixed inset-0 z-50 bg-[#2A1F18]/60 backdrop-blur-[2px] flex items-center justify-center p-4">
-      <div class="w-full max-w-sm bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl p-5 shadow-2xl space-y-4 text-center">
-        <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-rose-100 text-rose-700 text-2xl mx-auto">📸</div>
-        <div class="space-y-1">
-          <h3 id="igModalTitle" class="font-display font-bold text-lg text-[#2A1F18]">Skopirovat qilindi!</h3>
-          <p id="igModalDesc" class="text-xs text-[#6E5C4F] leading-relaxed">
-            Endi buni yuklab sotuvchiga jo‘nating, do‘gan! Instagram ochilgach Direct'ga qo‘yib yuboring.
-          </p>
-          <div id="igModalHandle" class="text-xs font-bold text-rose-700 pt-1">@adraschi_amaki</div>
-        </div>
-
-        <div class="flex gap-2">
-          <button id="closeIgModalBtn" type="button" class="w-1/3 py-2.5 rounded-xl bg-[#F3ECE0] text-[#2A1F18] text-xs font-bold">Yopish</button>
-          <button id="openInstagramNowBtn" type="button" class="w-2/3 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 via-rose-600 to-purple-700 text-white text-xs font-bold">
-            Instagramga o‘tish
-          </button>
-        </div>
+  <div id="latestNewsModal" class="hidden fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+    <div class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl max-w-md w-full p-5 space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <span id="latestNewsBadge" class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 text-[11px] font-bold">Yangilik</span>
+        <span id="latestNewsDate" class="text-[11px] text-[#6E5C4F]"></span>
+      </div>
+      <div id="latestNewsGreet" class="text-xs font-semibold text-amber-800"></div>
+      <h3 id="latestNewsTitle" class="font-display text-base font-bold text-[#2A1F18]"></h3>
+      <p id="latestNewsText" class="text-xs text-[#6E5C4F] leading-relaxed"></p>
+      <div id="latestNewsColorRow" class="hidden flex items-center gap-2 text-xs text-[#2A1F18]">
+        <span id="latestNewsColorDot" class="w-4 h-4 rounded-full border border-black/20 inline-block"></span>
+        <span id="latestNewsColorLabel"></span>
+      </div>
+      <div class="flex gap-2 pt-1">
+        <button id="goToNewsTabBtn" type="button" class="flex-1 py-2.5 rounded-xl bg-[#F3ECE0] text-[#2A1F18] text-xs font-bold">Barcha yangiliklar</button>
+        <button id="closeLatestNewsBtn" type="button" class="flex-1 py-2.5 rounded-xl bg-amber-700 text-white text-xs font-bold">Tushunarli</button>
       </div>
     </div>
+  </div>
 
-    <!-- Exclusive Category Access Modal -->
-    <div id="exclusiveModal" class="hidden fixed inset-0 z-50 bg-[#2A1F18]/60 backdrop-blur-[2px] flex items-center justify-center p-4">
-      <div class="w-full max-w-sm bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl p-5 shadow-2xl space-y-4 text-center">
-        <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-amber-100 text-amber-900 text-2xl">🔒</div>
-        <div>
-          <h3 class="font-display font-bold text-lg text-[#2A1F18]" id="exclusiveCatTitle">Eksklyuziv Bo'lim</h3>
-          <p class="text-xs text-[#6E5C4F] mt-1">Ushbu bo'limga kirish uchun admin taqdim etgan maxsus kodni kiriting.</p>
-        </div>
+  <div id="exclusiveModal" class="hidden fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+    <div class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl max-w-sm w-full p-5 space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 id="exclusiveCatTitle" class="font-display font-bold text-base text-[#2A1F18]">Eksklyuziv bo'lim</h3>
+        <button id="closeExclusiveModalBtn" type="button" class="text-sm font-bold text-[#6E5C4F] px-2">✕</button>
+      </div>
+      <input id="exclusivePassInput" type="password" placeholder="Kirish kodini kiriting" class="w-full bg-[#FAF6F0] border border-[#E5D8C5] rounded-xl px-3.5 py-2.5 text-sm text-[#2A1F18] outline-none" />
+      <div id="exclusiveErr" class="hidden text-xs font-semibold text-[#DC2626]">Kod noto'g'ri!</div>
+      <button id="submitExclusivePassBtn" type="button" class="w-full py-2.5 rounded-xl bg-amber-700 text-white text-xs font-bold">Ochish</button>
+    </div>
+  </div>
 
-        <input id="exclusivePassInput" type="password" placeholder="Maxfiy kodni kiriting..." class="w-full bg-[#FAF6F0] border border-[#E5D8C5] rounded-xl px-4 py-2.5 text-center text-sm font-bold text-[#2A1F18] outline-none focus:border-amber-700" />
-        <div id="exclusiveErr" class="hidden text-xs font-semibold text-red-600">Kod noto'g'ri!</div>
-
-        <div class="flex gap-2">
-          <button id="closeExclusiveModalBtn" type="button" class="w-1/2 py-2.5 rounded-xl bg-[#F3ECE0] text-[#2A1F18] text-xs font-bold">Bekor qilish</button>
-          <button id="submitExclusivePassBtn" type="button" class="w-1/2 py-2.5 rounded-xl bg-amber-700 text-white text-xs font-bold">Kirish</button>
-        </div>
+  <div id="igOrderModal" class="hidden fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+    <div class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl max-w-sm w-full p-5 space-y-3 text-center">
+      <h3 id="igModalTitle" class="font-display font-bold text-base text-[#2A1F18]">Skopirovat qilindi!</h3>
+      <p id="igModalDesc" class="text-xs text-[#6E5C4F] leading-relaxed"></p>
+      <div id="igModalHandle" class="text-sm font-extrabold text-rose-700">@adraschi_amaki</div>
+      <div class="flex gap-2 pt-1">
+        <button id="closeIgModalBtn" type="button" class="w-1/2 py-2.5 rounded-xl bg-[#F3ECE0] text-[#2A1F18] text-xs font-bold">Yopish</button>
+        <button id="openInstagramNowBtn" type="button" class="w-1/2 py-2.5 rounded-xl bg-rose-600 text-white text-xs font-bold">Instagramga o'tish</button>
       </div>
     </div>
+  </div>
 
-    <!-- Admin PIN / Panel Modal -->
-    <div id="adminModal" class="hidden fixed inset-0 z-50 bg-[#2A1F18]/55 backdrop-blur-[1px] flex items-center justify-center p-3 overflow-y-auto">
-      <div id="adminModalCard" class="w-full max-w-md bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl p-4 shadow-xl my-auto max-h-[90vh] overflow-y-auto space-y-4"></div>
-    </div>
-
-    <!-- Toast Notification -->
-    <div id="toastBox" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#2A1F18] text-[#FFFDF9] text-xs font-semibold shadow-lg"></div>
+  <div id="adminModal" class="hidden fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+    <div id="adminModalCard" class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl max-w-md w-full max-h-[88vh] overflow-y-auto p-5 space-y-3"></div>
   </div>
 
   <script>
-    const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
-    if (tg) {
-      tg.ready();
-      tg.expand();
-      try {
-        tg.setHeaderColor('#FFFDF9');
-        tg.setBackgroundColor('#FAF6F0');
-      } catch (e) {}
-    }
+    const tg = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
+    try {
+      if (tg && typeof tg.ready === 'function') tg.ready();
+      if (tg && typeof tg.expand === 'function') tg.expand();
+    } catch (e) {}
 
-    const tgUser = tg && tg.initDataUnsafe && tg.initDataUnsafe.user ? tg.initDataUnsafe.user : null;
-    const tgFirstName = tgUser && tgUser.first_name ? String(tgUser.first_name).trim() : '';
-
-    document.addEventListener('contextmenu', (e) => {
-      if (!e.target.closest('input, textarea, select')) {
-        e.preventDefault();
-      }
-    });
-    document.addEventListener('copy', (e) => {
-      if (!e.target.closest('input, textarea')) {
-        e.preventDefault();
-      }
-    });
+    const tgFirstName = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.first_name)
+      ? String(tg.initDataUnsafe.user.first_name).trim()
+      : '';
 
     const STORAGE_KEYS = {
-      state: 'adraschi_amaki_persistent_state',
-      onboarded: 'adraschi_amaki_persistent_onboarded',
-      analytics: 'adraschi_amaki_persistent_analytics',
-      customer: 'adraschi_amaki_remembered_customer'
+      state: 'adraschi_amaki_state_v1',
+      analytics: 'adraschi_amaki_analytics_v1',
+      customer: 'adraschi_amaki_customer_v1',
+      onboarded: 'adraschi_amaki_onboarded_v1'
     };
 
     const ALL_KNOWN_STATE_KEYS = [
-      'adraschi_amaki_persistent_state',
-      'adraschi_amaki_state_v13',
-      'adraschi_amaki_state_v12',
-      'adraschi_amaki_state_v11',
-      'adraschi_amaki_state_v10',
-      'adraschi_amaki_state_v9',
-      'adraschi_amaki_state_v8',
-      'adraschi_amaki_state_v7',
-      'adraschi_amaki_state_v6',
-      'adraschi_amaki_state_v5',
-      'adraschi_amaki_state_v4',
-      'adraschi_amaki_state_v3',
-      'adraschi_amaki_state_v2',
       'adraschi_amaki_state_v1',
-      'adraschi_amaki_state'
+      'adraschi_state',
+      'app_state_adraschi'
     ];
 
     const ALL_KNOWN_ANALYTICS_KEYS = [
-      'adraschi_amaki_persistent_analytics',
-      'adraschi_amaki_analytics_v13',
-      'adraschi_amaki_analytics_v12',
-      'adraschi_amaki_analytics_v11',
-      'adraschi_amaki_analytics_v10',
-      'adraschi_amaki_analytics_v9',
-      'adraschi_amaki_analytics_v8',
-      'adraschi_amaki_analytics_v7',
-      'adraschi_amaki_analytics_v6',
-      'adraschi_amaki_analytics'
+      'adraschi_amaki_analytics_v1',
+      'adraschi_analytics'
     ];
+
+    const CATEGORY_TRANSLATIONS = {
+      'cat-fabrics': { uz: 'Matolar', kir: 'Матолар', ru: 'Ткани', en: 'Fabrics' },
+      'cat-clothing': { uz: 'Milliy kiyimlar', kir: 'Миллий кийимлар', ru: 'Национальная одежда', en: 'Apparel' },
+      'cat-souvenirs': { uz: "Sovg'alar", kir: 'Совғалар', ru: 'Сувениры', en: 'Gifts' },
+      'cat-[#EXCL]': { uz: 'Eksklyuziv', kir: 'Эксклюзив', ru: 'Эксклюзив', en: 'Exclusive' }
+    };
 
     const SUBCATEGORY_TRANSLATIONS = {
       'sub-adras': { uz: 'Adras', kir: 'Адрас', ru: 'Адрас', en: 'Adras' },
       'sub-atlas': { uz: 'Atlas', kir: 'Атлас', ru: 'Атлас', en: 'Atlas' },
       'sub-beqasam': { uz: 'Beqasam', kir: 'Беқасам', ru: 'Бекасам', en: 'Bekasam' },
-      'sub-chopon': { uz: 'Choponlar', kir: 'Чопонлар', ru: 'Чапаны', en: 'Chapans' },
-      'sub-doppi': { uz: "Do'ppilar", kir: 'Дўппилар', ru: 'Тюбетейки', en: 'Doppis' },
-      'sub-sets': { uz: "Sovg'a to'plamlari", kir: 'Совға тўпламлари', ru: 'Подарочные наборы', en: 'Gift Sets' }
+      'sub-chopon': { uz: 'Choponlar', kir: 'Чопонлар', ru: 'Чапаны', en: 'Robes' },
+      'sub-doppi': { uz: "Do'ppilar", kir: 'Дўппилар', ru: 'Тюбетейки', en: 'Skullcaps' },
+      'sub-sets': { uz: "Sovg'a to'plamlari", kir: 'Совға тўпламлари', ru: 'Подарочные наборы', en: 'Gift sets' }
     };
 
-    const CATEGORY_TRANSLATIONS = {
-      'cat-[#EXCL]': { uz: 'Eksklyuziv', kir: 'Эксклюзив', ru: 'Эксклюзив', en: 'Exclusive' },
-      'cat-fabrics': { uz: 'Matolar', kir: 'Матолар', ru: 'Ткани', en: 'Fabrics' },
-      'cat-clothing': { uz: 'Milliy kiyimlar', kir: 'Миллий кийимлар', ru: 'Национальная одежда', en: 'National Clothing' },
-      'cat-souvenirs': { uz: "Eslatma va sovg'alar", kir: 'Эслатма ва совғалар', ru: 'Сувениры и подарки', en: 'Souvenirs & Gifts' }
-    };
-
-    const PRODUCT_TRANSLATIONS = {
-      'prod-1': {
-        name: { uz: 'Zumrad Oltin Adras', kir: 'Зумрад Олтин Адрас', ru: 'Изумрудно-золотой адрас', en: 'Emerald Gold Adras' },
-        colorName: { uz: 'Zumrad va Oltin', kir: 'Зумрад ва Олтин', ru: 'Изумруд и золото', en: 'Emerald & Gold' },
-        description: { uz: "Qo'lda to'qilgan tabiiy paxta va ipak aralash adras matosi. Ko'ylak va kostyum uchun a'lo tanlov.", kir: 'Қўлда тўқилган табиий пахта ва ипак аралаш адрас матоси.', ru: 'Натуральная ткань адрас ручного ткачества из хлопка и шёлка.', en: 'Handwoven natural cotton and silk blend adras fabric.' }
-      }
-    };
-
+    const PRODUCT_TRANSLATIONS = {};
     const NEWS_TRANSLATIONS = {};
 
     const initialCategories = [
       { id: 'cat-fabrics', name: 'Matolar', icon: '🧵', isExclusive: false, passcode: '' },
-      { id: 'cat-clothing', name: 'Milliy kiyimlar', icon: '👘', isExclusive: false, passcode: '' },
-      { id: 'cat-[#EXCL]', name: 'Eksklyuziv', icon: '🔒', isExclusive: true, passcode: '777' },
-      { id: 'cat-souvenirs', name: "Eslatma va sovg'alar", icon: '🎁', isExclusive: false, passcode: '' }
+      { id: 'cat-clothing', name: 'Milliy kiyimlar', icon: '🧥', isExclusive: false, passcode: '' },
+      { id: 'cat-souvenirs', name: "Sovg'alar", icon: '🎁', isExclusive: false, passcode: '' },
+      { id: 'cat-[#EXCL]', name: 'Eksklyuziv', icon: '👑', isExclusive: true, passcode: '777' }
     ];
 
     const initialSubcategories = [
@@ -353,14 +228,14 @@
         id: 'prod-1',
         categoryId: 'cat-fabrics',
         subcategoryId: 'sub-adras',
-        name: 'Zumrad Oltin Adras',
+        name: 'Marg\'ilon Zumrad Adras',
         price: 85000,
-        salePrice: 72000,
+        salePrice: 75000,
         unit: 'meter',
         step: 0.5,
-        colorName: 'Zumrad va Oltin',
+        colorName: 'Zumrad yashil',
         colorHex: '#059669',
-        description: "Qo'lda to'qilgan tabiiy paxta va ipak aralash adras matosi. Ko'ylak va kostyum uchun a'lo tanlov.",
+        description: "Tabiiy ipak va paxta aralashmasidan to'qilgan nafis Marg'ilon adrasi.",
         variants: ['Eni 60 sm', 'Eni 80 sm'],
         images: [],
         active: true
@@ -369,7 +244,7 @@
         id: 'prod-2',
         categoryId: 'cat-fabrics',
         subcategoryId: 'sub-atlas',
-        name: 'Xon Atlas — Qirmizi Naqsh',
+        name: 'Xon Atlas - Qirmizi Naqsh',
         price: 110000,
         salePrice: null,
         unit: 'meter',
@@ -1065,7 +940,7 @@
       const activeCat = state.categories.find((c) => c.id === state.selectedCategoryId);
       const activeSub = state.subcategories.find((s) => s.id === state.selectedSubcategoryId);
       let sectionTitle = activeCat ? getLocalizedCategoryName(activeCat) : t.all;
-      if (activeSub) sectionTitle += ` — ${getLocalizedSubcategoryName(activeSub)}`;
+      if (activeSub) sectionTitle += ` - ${getLocalizedSubcategoryName(activeSub)}`;
 
       const firstWithImg = state.products.find(
         (p) =>
@@ -1077,7 +952,7 @@
       );
 
       const imgSrc = firstWithImg ? firstWithImg.images[0] : null;
-      sendImagePayload(imgSrc, sectionTitle, `${getLocalizedCompanyField('name')} — ${sectionTitle}`);
+      sendImagePayload(imgSrc, sectionTitle, `${getLocalizedCompanyField('name')} - ${sectionTitle}`);
     }
 
     function sendProductImage(prodId, imgIndex = 0) {
@@ -1086,7 +961,7 @@
       const pName = getLocalizedProductField(prod, 'name');
       const pColor = getLocalizedProductField(prod, 'colorName');
       const imgSrc = Array.isArray(prod.images) && prod.images[imgIndex] ? prod.images[imgIndex] : null;
-      const caption = `${pName}${pColor ? ` (${pColor})` : ''} — ${formatPrice(effectivePrice(prod))}`;
+      const caption = `${pName}${pColor ? ` (${pColor})` : ''} - ${formatPrice(effectivePrice(prod))}`;
       sendImagePayload(imgSrc, pName, caption);
     }
 
@@ -1129,7 +1004,7 @@
         const unitLabel = item.unit === 'meter' ? t.meterUnit : t.pieceUnit;
         const colorPart = item.colorName ? ` [${item.colorName}]` : '';
         const varPart = item.variant ? ` (${item.variant})` : '';
-        return `${idx + 1}. ${item.name}${varPart}${colorPart} — ${item.qty} ${unitLabel} × ${formatPrice(item.price)} = ${formatPrice(lineSum)}`;
+        return `${idx + 1}. ${item.name}${varPart}${colorPart} - ${item.qty} ${unitLabel} × ${formatPrice(item.price)} = ${formatPrice(lineSum)}`;
       });
 
       const buyerName = (customerInfo.name || tgFirstName || '').trim();
@@ -1139,7 +1014,7 @@
       if (buyerPhone) buyerLines.push(`📱 ${t.phoneLabel}: ${buyerPhone}`);
 
       return [
-        `🛍️ ${getLocalizedCompanyField('name')} — ${t.sendOrder}`,
+        `🛍️ ${getLocalizedCompanyField('name')} - ${t.sendOrder}`,
         ...buyerLines,
         '',
         ...lines,
@@ -1489,7 +1364,7 @@
 
                   <div class="flex items-center justify-between gap-2 pt-2 border-t border-[#F3ECE0]">
                     <div class="flex items-center bg-[#F3ECE0] rounded-xl border border-[#E5D8C5] overflow-hidden">
-                      <button type="button" data-qty-delta="${p.id}" data-delta="${-step}" class="px-3 py-2 text-sm font-bold text-[#2A1F18] active:bg-[#E5D8C5]">−</button>
+                      <button type="button" data-qty-delta="${p.id}" data-delta="${-step}" class="px-3 py-2 text-sm font-bold text-[#2A1F18] active:bg-[#E5D8C5]">-</button>
                       <input type="number" step="any" min="0.1" value="${qty}" data-qty-input="${p.id}" class="w-14 text-center bg-transparent text-xs font-bold text-[#2A1F18] outline-none" />
                       <button type="button" data-qty-delta="${p.id}" data-delta="${step}" class="px-3 py-2 text-sm font-bold text-[#2A1F18] active:bg-[#E5D8C5]">+</button>
                     </div>
@@ -1631,7 +1506,7 @@
 
               <div class="flex items-center justify-between pt-2 border-t border-[#F3ECE0]">
                 <div class="flex items-center bg-[#F3ECE0] rounded-xl border border-[#E5D8C5]">
-                  <button type="button" data-cart-delta="${idx}" data-delta="${-step}" class="px-3 py-1.5 text-sm font-bold text-[#2A1F18]">−</button>
+                  <button type="button" data-cart-delta="${idx}" data-delta="${-step}" class="px-3 py-1.5 text-sm font-bold text-[#2A1F18]">-</button>
                   <span class="px-2.5 text-xs font-bold text-[#2A1F18]">${item.qty} ${unitLabel}</span>
                   <button type="button" data-cart-delta="${idx}" data-delta="${step}" class="px-3 py-1.5 text-sm font-bold text-[#2A1F18]">+</button>
                 </div>
@@ -2615,3 +2490,14 @@
   </script>
 </body>
 </html>
+"""
+
+
+@app.route("/")
+def home():
+    return Response(HTML_PAGE, mimetype="text/html; charset=utf-8")
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 5000))
+    app.run(host="0.0.0.0", port=port)
