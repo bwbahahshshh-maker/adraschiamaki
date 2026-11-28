@@ -1,169 +1,247 @@
-// Adraschi Amaki — BITTA FAYL: server + sayt. Ishga tushirish: node server.js
-const http = require('http');
-const fs = require('fs');
-const path = require('path');
-const crypto = require('crypto');
+# Adraschi Amaki — BITTA FAYL (Python/Flask): server + sayt.
+# Render: Build Command: pip install flask   |   Start Command: python app.py
+import os, re, json, hmac, time, base64, hashlib, secrets, threading
+from flask import Flask, request, jsonify, Response, send_from_directory
 
-const PORT = process.env.PORT || 3000;
-const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
-const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
-const DB_FILE = path.join(DATA_DIR, 'db.json');
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
-const SECRET = process.env.SECRET || ADMIN_PASSWORD || 'change-me';
-const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+PORT = int(os.environ.get('PORT', '3000'))
+DATA_DIR = os.environ.get('DATA_DIR', os.path.join(BASE_DIR, 'data'))
+UPLOAD_DIR = os.path.join(DATA_DIR, 'uploads')
+DB_FILE = os.path.join(DATA_DIR, 'db.json')
+ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD', '')
+SECRET = os.environ.get('SECRET') or ADMIN_PASSWORD or 'change-me'
+TOKEN_TTL = 30 * 24 * 60 * 60  # sekund
 
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-if (!ADMIN_PASSWORD) {
-  console.warn('DIQQAT: ADMIN_PASSWORD o\'rnatilmagan — admin kira olmaydi!');
-}
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+if not ADMIN_PASSWORD:
+    print("DIQQAT: ADMIN_PASSWORD o'rnatilmagan - admin kira olmaydi!", flush=True)
 
-// ---------- Ma'lumotlar bazasi (JSON fayl) ----------
-const emptyDb = () => ({
-  categories: [],
-  subcategories: [],
-  products: [],
-  news: [],
-  company: {},
-  stats: { visits: 0, ordersSent: 0 }
-});
+app = Flask(__name__)
+app.config['MAX_CONTENT_LENGTH'] = 12 * 1024 * 1024
+lock = threading.Lock()
 
-let db = emptyDb();
-try {
-  if (fs.existsSync(DB_FILE)) {
-    db = { ...emptyDb(), ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) };
-    db.stats = { visits: 0, ordersSent: 0, ...(db.stats || {}) };
-  }
-} catch (e) {
-  console.error('db.json o\'qilmadi:', e.message);
-}
 
-function saveDb() {
-  const tmp = DB_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(db));
-  fs.renameSync(tmp, DB_FILE);
-}
+def empty_db():
+    return {'categories': [], 'subcategories': [], 'products': [], 'news': [],
+            'company': {}, 'stats': {'visits': 0, 'ordersSent': 0}}
 
-// ---------- Token ----------
-function sign(text) {
-  return crypto.createHmac('sha256', SECRET).update(text).digest('hex');
-}
-function makeToken() {
-  const exp = String(Date.now() + TOKEN_TTL_MS);
-  return exp + '.' + sign(exp);
-}
-function verifyToken(token) {
-  if (!token || !ADMIN_PASSWORD) return false;
-  const [exp, sig] = String(token).split('.');
-  if (!exp || !sig) return false;
-  const good = sign(exp);
-  const a = Buffer.from(sig);
-  const b = Buffer.from(good);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
-  return Number(exp) > Date.now();
-}
-function isAdmin(req) {
-  const h = req.headers['authorization'] || '';
-  return verifyToken(h.startsWith('Bearer ') ? h.slice(7) : '');
-}
 
-// Login urinishlarini cheklash
-const attempts = new Map();
-function tooManyAttempts(ip) {
-  const now = Date.now();
-  const list = (attempts.get(ip) || []).filter((t) => now - t < 10 * 60 * 1000);
-  attempts.set(ip, list);
-  return list.length >= 10;
-}
-function addAttempt(ip) {
-  const list = attempts.get(ip) || [];
-  list.push(Date.now());
-  attempts.set(ip, list);
-}
+def load_db():
+    db = empty_db()
+    try:
+        if os.path.exists(DB_FILE):
+            with open(DB_FILE, 'r', encoding='utf-8') as f:
+                db.update(json.load(f))
+            st = {'visits': 0, 'ordersSent': 0}
+            st.update(db.get('stats') or {})
+            db['stats'] = st
+    except Exception as e:
+        print("db.json o'qilmadi:", e, flush=True)
+    return db
 
-// ---------- Yordamchilar ----------
-function send(res, status, obj) {
-  const body = JSON.stringify(obj);
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store'
-  });
-  res.end(body);
-}
 
-function readBody(req, limit = 12 * 1024 * 1024) {
-  return new Promise((resolve, reject) => {
-    let size = 0;
-    const chunks = [];
-    req.on('data', (c) => {
-      size += c.length;
-      if (size > limit) {
-        reject(new Error('Hajm juda katta'));
-        req.destroy();
-        return;
-      }
-      chunks.push(c);
-    });
-    req.on('end', () => {
-      try {
-        resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {});
-      } catch (e) {
-        reject(new Error('JSON xato'));
-      }
-    });
-    req.on('error', reject);
-  });
-}
+db = load_db()
 
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.png': 'image/png',
-  '.webp': 'image/webp',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon'
-};
 
-function serveFile(res, baseDir, relPath, cache) {
-  const full = path.resolve(baseDir, '.' + path.sep + relPath);
-  if (!full.startsWith(path.resolve(baseDir))) {
-    res.writeHead(403);
-    return res.end('Forbidden');
-  }
-  fs.readFile(full, (err, buf) => {
-    if (err) {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-      return res.end('Topilmadi');
+def save_db():
+    tmp = DB_FILE + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(db, f, ensure_ascii=False)
+    os.replace(tmp, DB_FILE)
+
+
+# ---------- Token ----------
+def sign(text):
+    return hmac.new(SECRET.encode(), text.encode(), hashlib.sha256).hexdigest()
+
+
+def make_token():
+    exp = str(int(time.time()) + TOKEN_TTL)
+    return exp + '.' + sign(exp)
+
+
+def verify_token(token):
+    if not token or not ADMIN_PASSWORD or '.' not in token:
+        return False
+    exp, sig = token.split('.', 1)
+    if not hmac.compare_digest(sig, sign(exp)):
+        return False
+    try:
+        return int(exp) > time.time()
+    except ValueError:
+        return False
+
+
+def is_admin():
+    h = request.headers.get('Authorization', '')
+    return verify_token(h[7:] if h.startswith('Bearer ') else '')
+
+
+# ---------- Login urinishlarini cheklash ----------
+attempts = {}
+
+
+def client_ip():
+    return (request.headers.get('X-Forwarded-For') or request.remote_addr or '').split(',')[0].strip()
+
+
+def too_many(ip):
+    now = time.time()
+    lst = [t for t in attempts.get(ip, []) if now - t < 600]
+    attempts[ip] = lst
+    return len(lst) >= 10
+
+
+def add_attempt(ip):
+    attempts.setdefault(ip, []).append(time.time())
+
+
+def err(msg, status):
+    r = jsonify({'error': msg})
+    r.status_code = status
+    r.headers['Cache-Control'] = 'no-store'
+    return r
+
+
+def ok(obj, status=200):
+    r = jsonify(obj)
+    r.status_code = status
+    r.headers['Cache-Control'] = 'no-store'
+    return r
+
+
+def public_data(unlock_map):
+    opened = set()
+    for c in db['categories']:
+        if not c.get('isExclusive') or (c.get('passcode') and unlock_map.get(c.get('id')) == c.get('passcode')):
+            opened.add(c.get('id'))
+    return {
+        'categories': [dict(c, passcode='') for c in db['categories']],
+        'subcategories': db['subcategories'],
+        'products': [p for p in db['products'] if p.get('categoryId') in opened],
+        'news': db['news'],
+        'company': db['company'],
     }
-    res.writeHead(200, {
-      'Content-Type': MIME[path.extname(full).toLowerCase()] || 'application/octet-stream',
-      'Cache-Control': cache || 'no-cache'
-    });
-    res.end(buf);
-  });
-}
 
-// Mijozga ko'rinadigan ma'lumot: kodlar yashiriladi, yopiq bo'lim mahsulotlari faqat to'g'ri kod bilan
-function publicData(unlockMap) {
-  const open = new Set(
-    db.categories
-      .filter((c) => !c.isExclusive || (c.passcode && unlockMap[c.id] === c.passcode))
-      .map((c) => c.id)
-  );
-  return {
-    categories: db.categories.map((c) => ({ ...c, passcode: '' })),
-    subcategories: db.subcategories,
-    products: db.products.filter((p) => open.has(p.categoryId)),
-    news: db.news,
-    company: db.company
-  };
-}
 
-// ---------- Sayt (HTML shu faylning ichida) ----------
-const INDEX_HTML = `<!DOCTYPE html>
+# ---------- API ----------
+@app.get('/api/data')
+def api_data():
+    try:
+        um = json.loads(request.args.get('u') or '{}')
+        if not isinstance(um, dict):
+            um = {}
+    except Exception:
+        um = {}
+    return ok(public_data(um))
+
+
+@app.post('/api/unlock')
+def api_unlock():
+    ip = client_ip()
+    if too_many(ip):
+        return err("Ko'p urinish. Keyinroq urinib ko'ring", 429)
+    body = request.get_json(silent=True) or {}
+    for c in db['categories']:
+        if c.get('id') == body.get('categoryId'):
+            if c.get('passcode') and str(body.get('code') or '') == c['passcode']:
+                return ok({'ok': True})
+    add_attempt(ip)
+    return err("Kod noto'g'ri", 403)
+
+
+@app.post('/api/track')
+def api_track():
+    t = (request.get_json(silent=True) or {}).get('type')
+    with lock:
+        if t == 'visit':
+            db['stats']['visits'] += 1
+        elif t == 'order':
+            db['stats']['ordersSent'] += 1
+        else:
+            return err('type', 400)
+        save_db()
+    return ok({'ok': True})
+
+
+@app.post('/api/login')
+def api_login():
+    ip = client_ip()
+    if too_many(ip):
+        return err("Ko'p urinish. Keyinroq urinib ko'ring", 429)
+    pw = str((request.get_json(silent=True) or {}).get('password') or '')
+    if not ADMIN_PASSWORD or not hmac.compare_digest(pw.encode(), ADMIN_PASSWORD.encode()):
+        add_attempt(ip)
+        return err("Parol noto'g'ri", 401)
+    return ok({'token': make_token()})
+
+
+@app.get('/api/admin/data')
+def api_admin_get():
+    if not is_admin():
+        return err("Ruxsat yo'q", 401)
+    return ok({k: db[k] for k in ('categories', 'subcategories', 'products', 'news', 'company', 'stats')})
+
+
+@app.put('/api/admin/data')
+def api_admin_put():
+    if not is_admin():
+        return err("Ruxsat yo'q", 401)
+    body = request.get_json(silent=True) or {}
+    for k in ('categories', 'subcategories', 'products', 'news'):
+        if not isinstance(body.get(k), list):
+            return err(k + " massiv emas", 400)
+    with lock:
+        for k in ('categories', 'subcategories', 'products', 'news'):
+            db[k] = body[k]
+        db['company'] = body.get('company') if isinstance(body.get('company'), dict) else {}
+        save_db()
+    return ok({'ok': True})
+
+
+@app.post('/api/admin/upload')
+def api_upload():
+    if not is_admin():
+        return err("Ruxsat yo'q", 401)
+    data = str((request.get_json(silent=True) or {}).get('data') or '')
+    m = re.match(r'^data:image/(jpeg|png|webp);base64,(.+)$', data, re.S)
+    if not m:
+        return err("Rasm formati noto'g'ri", 400)
+    ext = 'jpg' if m.group(1) == 'jpeg' else m.group(1)
+    try:
+        raw = base64.b64decode(m.group(2))
+    except Exception:
+        return err("Rasm buzilgan", 400)
+    if len(raw) > 8 * 1024 * 1024:
+        return err('Rasm juda katta', 400)
+    name = '%d-%s.%s' % (int(time.time() * 1000), secrets.token_hex(4), ext)
+    with open(os.path.join(UPLOAD_DIR, name), 'wb') as f:
+        f.write(raw)
+    return ok({'url': '/uploads/' + name})
+
+
+@app.errorhandler(413)
+def too_big(e):
+    return err('Hajm juda katta', 413)
+
+
+@app.get('/uploads/<path:name>')
+def uploads(name):
+    return send_from_directory(UPLOAD_DIR, name, max_age=31536000)
+
+
+@app.get('/')
+def index():
+    return Response(INDEX_HTML, mimetype='text/html', headers={'Cache-Control': 'no-cache'})
+
+
+@app.errorhandler(404)
+def not_found(e):
+    return err('Topilmadi', 404)
+
+
+# ---------- Sayt (HTML shu faylning ichida) ----------
+INDEX_HTML = r'''<!DOCTYPE html>
 <html lang="uz">
 <head>
   <meta charset="UTF-8" />
@@ -860,7 +938,7 @@ const INDEX_HTML = `<!DOCTYPE html>
       const words = String(title || '').split(' ');
       let line = ''; let y = 220;
       for (const w of words) {
-        const test = line ? \`\${line} \${w}\` : w;
+        const test = line ? `${line} ${w}` : w;
         if (ctx.measureText(test).width > 680) {
           ctx.fillText(line, 60, y); line = w; y += 56;
         } else { line = test; }
@@ -890,7 +968,7 @@ const INDEX_HTML = `<!DOCTYPE html>
 
       const link = document.createElement('a');
       link.href = finalSrc;
-      link.download = \`\${(title || 'rasm').toLowerCase().replace(/[^a-z0-9]+/gi, '-')}.png\`;
+      link.download = `${(title || 'rasm').toLowerCase().replace(/[^a-z0-9]+/gi, '-')}.png`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -902,7 +980,7 @@ const INDEX_HTML = `<!DOCTYPE html>
       const activeCat = state.categories.find((c) => c.id === state.selectedCategoryId);
       const activeSub = state.subcategories.find((s) => s.id === state.selectedSubcategoryId);
       let sectionTitle = activeCat ? getLocalizedCategoryName(activeCat) : t.all;
-      if (activeSub) sectionTitle += \` — \${getLocalizedSubcategoryName(activeSub)}\`;
+      if (activeSub) sectionTitle += ` — ${getLocalizedSubcategoryName(activeSub)}`;
 
       const firstWithImg = state.products.find(
         (p) =>
@@ -915,7 +993,7 @@ const INDEX_HTML = `<!DOCTYPE html>
       );
 
       const imgSrc = firstWithImg ? firstWithImg.images[0] : null;
-      sendImagePayload(imgSrc, sectionTitle, \`\${getLocalizedCompanyField('name')} — \${sectionTitle}\`);
+      sendImagePayload(imgSrc, sectionTitle, `${getLocalizedCompanyField('name')} — ${sectionTitle}`);
     }
 
     function sendProductImage(prodId, imgIndex = 0) {
@@ -924,37 +1002,37 @@ const INDEX_HTML = `<!DOCTYPE html>
       const pName = getLocalizedProductField(prod, 'name');
       const pColor = getLocalizedProductField(prod, 'colorName');
       const imgSrc = Array.isArray(prod.images) && prod.images[imgIndex] ? prod.images[imgIndex] : null;
-      const caption = \`\${pName}\${pColor ? \` (\${pColor})\` : ''} — \${formatPrice(effectivePrice(prod))}\`;
+      const caption = `${pName}${pColor ? ` (${pColor})` : ''} — ${formatPrice(effectivePrice(prod))}`;
       sendImagePayload(imgSrc, pName, caption);
     }
 
     function sendOrderToSeller() {
       if (!state.cart.length) return;
       const t = i18n[state.lang];
-      const cleanHandle = (state.company.telegram || '').trim().replace(/^@/, '').replace(/^https?:\\/\\/t\\.me\\//i, '');
+      const cleanHandle = (state.company.telegram || '').trim().replace(/^@/, '').replace(/^https?:\/\/t\.me\//i, '');
       if (!cleanHandle) { showToast(X('needTg')); return; }
       let total = 0;
       const lines = state.cart.map((item, idx) => {
         const lineSum = item.qty * item.price;
         total += lineSum;
         const unitLabel = item.unit === 'meter' ? t.meterUnit : t.pieceUnit;
-        const colorPart = item.colorName ? \` [\${item.colorName}]\` : '';
-        return \`\${idx + 1}. \${item.name}\${colorPart} — \${item.qty} \${unitLabel} × \${formatPrice(item.price)} = \${formatPrice(Math.round(lineSum))}\`;
+        const colorPart = item.colorName ? ` [${item.colorName}]` : '';
+        return `${idx + 1}. ${item.name}${colorPart} — ${item.qty} ${unitLabel} × ${formatPrice(item.price)} = ${formatPrice(Math.round(lineSum))}`;
       });
 
       const messageText = [
-        \`🛍️ \${getLocalizedCompanyField('name')} — \${t.sendOrder}\`,
+        `🛍️ ${getLocalizedCompanyField('name')} — ${t.sendOrder}`,
         '',
         ...lines,
         '',
-        \`💰 \${t.totalSum}: \${formatPrice(Math.round(total))}\`,
-        getLocalizedCompanyField('address') ? \`📍 \${t.addressLabel}: \${getLocalizedCompanyField('address')}\` : '',
-        getLocalizedCompanyField('deliveryInfo') ? \`🚚 \${t.deliveryLabel}: \${getLocalizedCompanyField('deliveryInfo')}\` : ''
-      ].filter((l, i, a) => l !== '' || (i > 0 && a[i - 1] !== '')).join('\\n');
+        `💰 ${t.totalSum}: ${formatPrice(Math.round(total))}`,
+        getLocalizedCompanyField('address') ? `📍 ${t.addressLabel}: ${getLocalizedCompanyField('address')}` : '',
+        getLocalizedCompanyField('deliveryInfo') ? `🚚 ${t.deliveryLabel}: ${getLocalizedCompanyField('deliveryInfo')}` : ''
+      ].filter((l, i, a) => l !== '' || (i > 0 && a[i - 1] !== '')).join('\n');
 
       track('order');
 
-      const tgUrl = \`https://t.me/\${encodeURIComponent(cleanHandle)}?text=\${encodeURIComponent(messageText)}\`;
+      const tgUrl = `https://t.me/${encodeURIComponent(cleanHandle)}?text=${encodeURIComponent(messageText)}`;
       const w = window.open(tgUrl, '_blank', 'noopener,noreferrer');
       if (!w) location.href = tgUrl;
     }
@@ -1031,7 +1109,7 @@ const INDEX_HTML = `<!DOCTYPE html>
 
     function openExclusiveModal() {
       if (!categoryToUnlock) return;
-      document.getElementById('exclusiveCatTitle').textContent = \`\${categoryToUnlock.icon || '🔒'} \${getLocalizedCategoryName(categoryToUnlock)}\`;
+      document.getElementById('exclusiveCatTitle').textContent = `${categoryToUnlock.icon || '🔒'} ${getLocalizedCategoryName(categoryToUnlock)}`;
       document.getElementById('exclusivePassInput').value = '';
       document.getElementById('exclusiveErr').classList.add('hidden');
       document.getElementById('exclusiveModal').classList.remove('hidden');
@@ -1064,49 +1142,49 @@ const INDEX_HTML = `<!DOCTYPE html>
       });
 
       const catChips = [
-        \`<button type="button" data-cat="all" class="cat-chip shrink-0 px-3.5 py-2 rounded-xl text-xs font-semibold border transition \${
+        `<button type="button" data-cat="all" class="cat-chip shrink-0 px-3.5 py-2 rounded-xl text-xs font-semibold border transition ${
           state.selectedCategoryId === 'all'
             ? 'bg-amber-700 text-white border-amber-700'
             : 'bg-[#FFFDF9] text-[#2A1F18] border-[#E5D8C5]'
-        }">\${t.all}</button>\`,
+        }">${t.all}</button>`,
         ...state.categories.map((c) => {
           const isLocked = c.isExclusive && !adminUnlocked && !state.unlockedExclusiveCategories.includes(c.id);
           const lockBadge = isLocked ? ' 🔒' : '';
-          return \`<button type="button" data-cat="\${c.id}" class="cat-chip shrink-0 px-3.5 py-2 rounded-xl text-xs font-semibold border transition flex items-center gap-1.5 \${
+          return `<button type="button" data-cat="${c.id}" class="cat-chip shrink-0 px-3.5 py-2 rounded-xl text-xs font-semibold border transition flex items-center gap-1.5 ${
             state.selectedCategoryId === c.id
               ? 'bg-amber-700 text-white border-amber-700'
               : (c.isExclusive ? 'bg-amber-50 text-amber-900 border-amber-300' : 'bg-[#FFFDF9] text-[#2A1F18] border-[#E5D8C5]')
-          }"><span>\${c.icon || '🏷️'}</span><span>\${getLocalizedCategoryName(c)}\${lockBadge}</span></button>\`;
+          }"><span>${c.icon || '🏷️'}</span><span>${getLocalizedCategoryName(c)}${lockBadge}</span></button>`;
         })
       ].join('');
 
       const subChips =
         state.selectedCategoryId !== 'all' && availableSubs.length
-          ? \`<div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 pl-1">
-              <button type="button" data-sub="all" class="sub-chip shrink-0 px-3 py-1.5 rounded-lg text-[11px] font-semibold border transition \${
+          ? `<div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 pl-1">
+              <button type="button" data-sub="all" class="sub-chip shrink-0 px-3 py-1.5 rounded-lg text-[11px] font-semibold border transition ${
                 state.selectedSubcategoryId === 'all'
                   ? 'bg-amber-100 text-amber-900 border-amber-400'
                   : 'bg-[#FAF6F0] text-[#6E5C4F] border-[#E5D8C5]'
-              }">\${t.all}</button>
-              \${availableSubs
+              }">${t.all}</button>
+              ${availableSubs
                 .map(
-                  (s) => \`<button type="button" data-sub="\${s.id}" class="sub-chip shrink-0 px-3 py-1.5 rounded-lg text-[11px] font-semibold border transition \${
+                  (s) => `<button type="button" data-sub="${s.id}" class="sub-chip shrink-0 px-3 py-1.5 rounded-lg text-[11px] font-semibold border transition ${
                     state.selectedSubcategoryId === s.id
                       ? 'bg-amber-100 text-amber-900 border-amber-400'
                       : 'bg-[#FAF6F0] text-[#6E5C4F] border-[#E5D8C5]'
-                  }">\${getLocalizedSubcategoryName(s)}</button>\`
+                  }">${getLocalizedSubcategoryName(s)}</button>`
                 )
                 .join('')}
-            </div>\`
+            </div>`
           : '';
 
       const cardsHtml = !dataLoaded
-        ? \`<div class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl p-6 text-center text-xs text-[#6E5C4F]">\${X('loading')}</div>\`
+        ? `<div class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl p-6 text-center text-xs text-[#6E5C4F]">${X('loading')}</div>`
         : loadFailed && !dataReady
-        ? \`<div class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl p-6 text-center space-y-3">
-             <div class="text-xs text-[#6E5C4F]">\${X('loadFail')}</div>
-             <button id="retryLoadBtn" type="button" class="px-4 py-2 rounded-xl bg-amber-700 text-white text-xs font-bold">\${X('retry')}</button>
-           </div>\`
+        ? `<div class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl p-6 text-center space-y-3">
+             <div class="text-xs text-[#6E5C4F]">${X('loadFail')}</div>
+             <button id="retryLoadBtn" type="button" class="px-4 py-2 rounded-xl bg-amber-700 text-white text-xs font-bold">${X('retry')}</button>
+           </div>`
         : filtered.length
         ? filtered
             .map((p) => {
@@ -1121,124 +1199,124 @@ const INDEX_HTML = `<!DOCTYPE html>
               const imgs = Array.isArray(p.images) ? p.images : [];
               const subObj = p.subcategoryId ? state.subcategories.find((s) => s.id === p.subcategoryId) : null;
               const subBadge = subObj
-                ? \`<span class="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-semibold">\${getLocalizedSubcategoryName(subObj)}</span>\`
+                ? `<span class="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-semibold">${getLocalizedSubcategoryName(subObj)}</span>`
                 : '';
 
               const galleryHtml = imgs.length
-                ? \`<div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-                    \${imgs
+                ? `<div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                    ${imgs
                       .map(
-                        (src, idx) => \`<div class="relative shrink-0 w-24 h-24 rounded-xl overflow-hidden border border-[#E5D8C5] bg-[#F3ECE0]">
-                          <img src="\${src}" alt="\${escapeHtml(pName)}" loading="lazy" class="w-full h-full object-cover" />
-                          <button type="button" data-send-prod-img="\${p.id}" data-img-idx="\${idx}" class="absolute bottom-1 right-1 px-1.5 py-0.5 rounded-md bg-[#2A1F18]/80 text-white text-[10px] font-bold">📤</button>
-                        </div>\`
+                        (src, idx) => `<div class="relative shrink-0 w-24 h-24 rounded-xl overflow-hidden border border-[#E5D8C5] bg-[#F3ECE0]">
+                          <img src="${src}" alt="${escapeHtml(pName)}" loading="lazy" class="w-full h-full object-cover" />
+                          <button type="button" data-send-prod-img="${p.id}" data-img-idx="${idx}" class="absolute bottom-1 right-1 px-1.5 py-0.5 rounded-md bg-[#2A1F18]/80 text-white text-[10px] font-bold">📤</button>
+                        </div>`
                       )
                       .join('')}
-                  </div>\`
+                  </div>`
                 : '';
 
-              return \`
+              return `
                 <article class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl p-4 shadow-2xs space-y-3">
                   <div class="flex items-start justify-between gap-2">
                     <div>
                       <div class="flex items-center gap-1.5 flex-wrap">
-                        <h3 class="font-bold text-base text-[#2A1F18] leading-snug">\${pName}</h3>
-                        \${subBadge}
+                        <h3 class="font-bold text-base text-[#2A1F18] leading-snug">${pName}</h3>
+                        ${subBadge}
                       </div>
-                      \${
+                      ${
                         pColor
-                          ? \`<div class="inline-flex items-center gap-1.5 mt-1 text-xs text-[#6E5C4F]">
-                               <span class="w-3 h-3 rounded-full border border-black/15 inline-block" style="background:\${p.colorHex || '#B45309'}"></span>
-                               <span>\${t.colorLabel}: \${pColor}</span>
-                             </div>\`
+                          ? `<div class="inline-flex items-center gap-1.5 mt-1 text-xs text-[#6E5C4F]">
+                               <span class="w-3 h-3 rounded-full border border-black/15 inline-block" style="background:${p.colorHex || '#B45309'}"></span>
+                               <span>${t.colorLabel}: ${pColor}</span>
+                             </div>`
                           : ''
                       }
                     </div>
                     <div class="flex items-center gap-1.5 shrink-0">
-                      <button type="button" data-send-prod-img="\${p.id}" data-img-idx="0" class="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[11px] font-semibold">
-                        📤 \${t.sendItemImg}
+                      <button type="button" data-send-prod-img="${p.id}" data-img-idx="0" class="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[11px] font-semibold">
+                        📤 ${t.sendItemImg}
                       </button>
                       <span class="px-2.5 py-1 rounded-lg bg-[#F3ECE0] text-[#6E5C4F] text-[11px] font-semibold">
-                        1 \${unitLabel}
+                        1 ${unitLabel}
                       </span>
                     </div>
                   </div>
 
-                  \${galleryHtml}
+                  ${galleryHtml}
 
-                  \${pDesc ? \`<p class="text-xs text-[#6E5C4F] leading-relaxed">\${pDesc}</p>\` : ''}
+                  ${pDesc ? `<p class="text-xs text-[#6E5C4F] leading-relaxed">${pDesc}</p>` : ''}
 
                   <div class="flex items-baseline gap-2 pt-0.5">
-                    \${
+                    ${
                       hasSale
-                        ? \`<span class="text-base font-extrabold text-[#DC2626]">\${formatPrice(p.salePrice)}</span>
-                           <span class="text-xs line-through text-[#6E5C4F]">\${formatPrice(p.price)}</span>\`
-                        : \`<span class="text-base font-extrabold text-[#2A1F18]">\${formatPrice(p.price)}</span>\`
+                        ? `<span class="text-base font-extrabold text-[#DC2626]">${formatPrice(p.salePrice)}</span>
+                           <span class="text-xs line-through text-[#6E5C4F]">${formatPrice(p.price)}</span>`
+                        : `<span class="text-base font-extrabold text-[#2A1F18]">${formatPrice(p.price)}</span>`
                     }
-                    <span class="text-[11px] text-[#6E5C4F]">/ \${unitLabel}</span>
+                    <span class="text-[11px] text-[#6E5C4F]">/ ${unitLabel}</span>
                   </div>
 
                   <div class="flex items-center justify-between gap-2 pt-2 border-t border-[#F3ECE0]">
                     <div class="flex items-center bg-[#F3ECE0] rounded-xl border border-[#E5D8C5] overflow-hidden">
-                      <button type="button" data-qty-delta="\${p.id}" data-delta="\${-step}" class="px-3 py-2 text-sm font-bold text-[#2A1F18] active:bg-[#E5D8C5]">−</button>
-                      <input type="number" step="any" min="0.1" value="\${qty}" data-qty-input="\${p.id}" class="w-14 text-center bg-transparent text-xs font-bold text-[#2A1F18] outline-none" />
-                      <button type="button" data-qty-delta="\${p.id}" data-delta="\${step}" class="px-3 py-2 text-sm font-bold text-[#2A1F18] active:bg-[#E5D8C5]">+</button>
+                      <button type="button" data-qty-delta="${p.id}" data-delta="${-step}" class="px-3 py-2 text-sm font-bold text-[#2A1F18] active:bg-[#E5D8C5]">−</button>
+                      <input type="number" step="any" min="0.1" value="${qty}" data-qty-input="${p.id}" class="w-14 text-center bg-transparent text-xs font-bold text-[#2A1F18] outline-none" />
+                      <button type="button" data-qty-delta="${p.id}" data-delta="${step}" class="px-3 py-2 text-sm font-bold text-[#2A1F18] active:bg-[#E5D8C5]">+</button>
                     </div>
 
                     <div class="text-right">
-                      <div class="text-[10px] text-[#6E5C4F]">\${qty} \${unitLabel}</div>
-                      <div class="text-xs font-bold text-[#2A1F18]">\${formatPrice(lineTotal)}</div>
+                      <div class="text-[10px] text-[#6E5C4F]">${qty} ${unitLabel}</div>
+                      <div class="text-xs font-bold text-[#2A1F18]">${formatPrice(lineTotal)}</div>
                     </div>
                   </div>
 
-                  <button type="button" data-add-cart="\${p.id}" class="w-full py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 active:scale-[0.99] text-white text-xs font-bold transition">
-                    \${t.addToCart}
+                  <button type="button" data-add-cart="${p.id}" class="w-full py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 active:scale-[0.99] text-white text-xs font-bold transition">
+                    ${t.addToCart}
                   </button>
                 </article>
-              \`;
+              `;
             })
             .join('')
-        : \`<div class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl p-6 text-center text-xs text-[#6E5C4F]">\${t.noProducts}</div>\`;
+        : `<div class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl p-6 text-center text-xs text-[#6E5C4F]">${t.noProducts}</div>`;
 
-      return \`
+      return `
         <div class="ikat-pattern rounded-2xl p-4 border border-[#E5D8C5]">
           <div class="flex items-start justify-between gap-2">
             <div>
-              <div class="font-display text-lg font-bold text-[#2A1F18]">\${getLocalizedCompanyField('name')}</div>
-              <p class="text-xs text-[#6E5C4F] mt-0.5">\${getLocalizedCompanyField('tagline')}</p>
+              <div class="font-display text-lg font-bold text-[#2A1F18]">${getLocalizedCompanyField('name')}</div>
+              <p class="text-xs text-[#6E5C4F] mt-0.5">${getLocalizedCompanyField('tagline')}</p>
             </div>
             <button id="sendSectionImgBtn" type="button" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-[#FFFDF9] hover:bg-[#F3ECE0] border border-[#E5D8C5] text-[#2A1F18] text-[11px] font-bold transition">
-              📤 \${t.sendSectionImg}
+              📤 ${t.sendSectionImg}
             </button>
           </div>
         </div>
 
         <div class="space-y-2">
           <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-            \${catChips}
+            ${catChips}
           </div>
-          \${subChips}
+          ${subChips}
         </div>
 
         <div class="space-y-3">
-          \${cardsHtml}
+          ${cardsHtml}
         </div>
-      \`;
+      `;
     }
 
     function renderNews() {
       const t = i18n[state.lang];
       if (!state.news || !state.news.length) {
-        return \`<div class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl p-6 text-center text-xs text-[#6E5C4F]">\${t.noNews}</div>\`;
+        return `<div class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl p-6 text-center text-xs text-[#6E5C4F]">${t.noNews}</div>`;
       }
 
-      return \`
+      return `
         <div class="space-y-3">
           <div class="flex items-center justify-between">
-            <h2 class="font-display text-lg font-bold text-[#2A1F18]">\${t.news}</h2>
-            <span class="text-xs text-[#6E5C4F]">\${state.news.length} \${t.announcementsSuffix}</span>
+            <h2 class="font-display text-lg font-bold text-[#2A1F18]">${t.news}</h2>
+            <span class="text-xs text-[#6E5C4F]">${state.news.length} ${t.announcementsSuffix}</span>
           </div>
-          \${state.news
+          ${state.news
             .map((item) => {
               const badgeColor =
                 item.type === 'holiday'
@@ -1252,47 +1330,47 @@ const INDEX_HTML = `<!DOCTYPE html>
               const bodyText = getLocalizedNewsField(item, 'text');
               const colorText = getLocalizedNewsField(item, 'colorName');
 
-              return \`
+              return `
                 <article class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl p-4 space-y-2.5">
                   <div class="flex items-center justify-between gap-2">
-                    <span class="px-2.5 py-1 rounded-full text-[11px] font-bold border \${badgeColor}">
-                      \${badgeText}
+                    <span class="px-2.5 py-1 rounded-full text-[11px] font-bold border ${badgeColor}">
+                      ${badgeText}
                     </span>
-                    <span class="text-[11px] text-[#6E5C4F]">\${item.date || ''}</span>
+                    <span class="text-[11px] text-[#6E5C4F]">${item.date || ''}</span>
                   </div>
 
-                  <h3 class="font-bold text-sm text-[#2A1F18] leading-snug">\${titleText}</h3>
-                  <p class="text-xs text-[#6E5C4F] leading-relaxed">\${bodyText}</p>
+                  <h3 class="font-bold text-sm text-[#2A1F18] leading-snug">${titleText}</h3>
+                  <p class="text-xs text-[#6E5C4F] leading-relaxed">${bodyText}</p>
 
-                  \${
+                  ${
                     colorText
-                      ? \`<div class="pt-2 border-t border-[#F3ECE0] flex items-center gap-2 text-xs font-medium text-[#2A1F18]">
-                           <span class="w-4 h-4 rounded-full border border-black/20 shrink-0" style="background:\${item.colorHex || '#059669'}"></span>
-                           <span>\${t.colorLabel}: <strong>\${colorText}</strong></span>
-                         </div>\`
+                      ? `<div class="pt-2 border-t border-[#F3ECE0] flex items-center gap-2 text-xs font-medium text-[#2A1F18]">
+                           <span class="w-4 h-4 rounded-full border border-black/20 shrink-0" style="background:${item.colorHex || '#059669'}"></span>
+                           <span>${t.colorLabel}: <strong>${colorText}</strong></span>
+                         </div>`
                       : ''
                   }
                 </article>
-              \`;
+              `;
             })
             .join('')}
         </div>
-      \`;
+      `;
     }
 
     function renderCart() {
       const t = i18n[state.lang];
       if (!state.cart.length) {
-        return \`
+        return `
           <div class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl p-7 text-center space-y-3 mt-4">
             <div class="text-3xl">🛍️</div>
-            <h2 class="font-display text-lg font-bold text-[#2A1F18]">\${t.emptyCart}</h2>
-            <p class="text-xs text-[#6E5C4F]">\${t.emptyCartDesc}</p>
+            <h2 class="font-display text-lg font-bold text-[#2A1F18]">${t.emptyCart}</h2>
+            <p class="text-xs text-[#6E5C4F]">${t.emptyCartDesc}</p>
             <button id="goCatalogFromCartBtn" type="button" class="px-4 py-2.5 rounded-xl bg-amber-700 text-white text-xs font-bold">
-              \${t.goCatalog}
+              ${t.goCatalog}
             </button>
           </div>
-        \`;
+        `;
       }
 
       let grandTotal = 0;
@@ -1303,108 +1381,108 @@ const INDEX_HTML = `<!DOCTYPE html>
           const unitLabel = item.unit === 'meter' ? t.meterUnit : t.pieceUnit;
           const step = item.unit === 'meter' ? 0.5 : 1;
 
-          return \`
+          return `
             <div class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl p-3.5 space-y-2.5">
               <div class="flex items-start justify-between gap-2">
                 <div>
-                  <div class="font-bold text-sm text-[#2A1F18]">\${item.name}</div>
+                  <div class="font-bold text-sm text-[#2A1F18]">${item.name}</div>
                   <div class="text-[11px] text-[#6E5C4F]">
-                    \${formatPrice(item.price)} / \${unitLabel}\${item.colorName ? \` · \${item.colorName}\` : ''}
+                    ${formatPrice(item.price)} / ${unitLabel}${item.colorName ? ` · ${item.colorName}` : ''}
                   </div>
                 </div>
-                <div class="text-sm font-extrabold text-[#2A1F18] shrink-0">\${formatPrice(sum)}</div>
+                <div class="text-sm font-extrabold text-[#2A1F18] shrink-0">${formatPrice(sum)}</div>
               </div>
 
               <div class="flex items-center justify-between pt-2 border-t border-[#F3ECE0]">
                 <div class="flex items-center bg-[#F3ECE0] rounded-xl border border-[#E5D8C5]">
-                  <button type="button" data-cart-delta="\${idx}" data-delta="\${-step}" class="px-3 py-1.5 text-sm font-bold text-[#2A1F18]">−</button>
-                  <span class="px-2.5 text-xs font-bold text-[#2A1F18]">\${item.qty} \${unitLabel}</span>
-                  <button type="button" data-cart-delta="\${idx}" data-delta="\${step}" class="px-3 py-1.5 text-sm font-bold text-[#2A1F18]">+</button>
+                  <button type="button" data-cart-delta="${idx}" data-delta="${-step}" class="px-3 py-1.5 text-sm font-bold text-[#2A1F18]">−</button>
+                  <span class="px-2.5 text-xs font-bold text-[#2A1F18]">${item.qty} ${unitLabel}</span>
+                  <button type="button" data-cart-delta="${idx}" data-delta="${step}" class="px-3 py-1.5 text-sm font-bold text-[#2A1F18]">+</button>
                 </div>
               </div>
             </div>
-          \`;
+          `;
         })
         .join('');
 
-      return \`
+      return `
         <div class="space-y-3">
           <div class="flex items-center justify-between">
-            <h2 class="font-display text-lg font-bold text-[#2A1F18]">\${t.cart}</h2>
-            <button id="clearCartBtn" type="button" class="text-xs font-semibold text-[#DC2626]">\${t.clearCart}</button>
+            <h2 class="font-display text-lg font-bold text-[#2A1F18]">${t.cart}</h2>
+            <button id="clearCartBtn" type="button" class="text-xs font-semibold text-[#DC2626]">${t.clearCart}</button>
           </div>
 
-          <div class="space-y-2.5">\${rowsHtml}</div>
+          <div class="space-y-2.5">${rowsHtml}</div>
 
           <div class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl p-4 space-y-3">
             <div class="flex items-center justify-between">
-              <span class="text-sm font-semibold text-[#6E5C4F]">\${t.totalSum}</span>
-              <span class="text-lg font-extrabold text-[#2A1F18]">\${formatPrice(grandTotal)}</span>
+              <span class="text-sm font-semibold text-[#6E5C4F]">${t.totalSum}</span>
+              <span class="text-lg font-extrabold text-[#2A1F18]">${formatPrice(grandTotal)}</span>
             </div>
 
             <button id="sendOrderBtn" type="button" class="w-full py-3 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-sm font-bold transition">
-              \${t.sendOrder}
+              ${t.sendOrder}
             </button>
           </div>
         </div>
-      \`;
+      `;
     }
 
     function renderAbout() {
       const t = i18n[state.lang];
       const c = state.company;
-      const cleanPhone = (c.phone || '').replace(/[^\\d+]/g, '');
-      const cleanTg = (c.telegram || '').trim().replace(/^@/, '').replace(/^https?:\\/\\/t\\.me\\//i, '');
+      const cleanPhone = (c.phone || '').replace(/[^\d+]/g, '');
+      const cleanTg = (c.telegram || '').trim().replace(/^@/, '').replace(/^https?:\/\/t\.me\//i, '');
 
       const addressRow = getLocalizedCompanyField('address')
-        ? \`<div class="pb-2.5 border-b border-[#F3ECE0]">
-              <div class="text-[#6E5C4F] font-medium mb-0.5">\${t.addressLabel}</div>
-              <div class="font-bold text-sm text-[#2A1F18]">📍 \${getLocalizedCompanyField('address')}</div>
-            </div>\` : '';
+        ? `<div class="pb-2.5 border-b border-[#F3ECE0]">
+              <div class="text-[#6E5C4F] font-medium mb-0.5">${t.addressLabel}</div>
+              <div class="font-bold text-sm text-[#2A1F18]">📍 ${getLocalizedCompanyField('address')}</div>
+            </div>` : '';
 
       const deliveryRow = getLocalizedCompanyField('deliveryInfo')
-        ? \`<div class="pb-2.5 border-b border-[#F3ECE0]">
-              <div class="text-[#6E5C4F] font-medium mb-0.5">\${t.deliveryLabel}</div>
-              <div class="font-semibold text-[#2A1F18] leading-relaxed">🚚 \${getLocalizedCompanyField('deliveryInfo')}</div>
-            </div>\` : '';
+        ? `<div class="pb-2.5 border-b border-[#F3ECE0]">
+              <div class="text-[#6E5C4F] font-medium mb-0.5">${t.deliveryLabel}</div>
+              <div class="font-semibold text-[#2A1F18] leading-relaxed">🚚 ${getLocalizedCompanyField('deliveryInfo')}</div>
+            </div>` : '';
 
       const phoneRow = c.phone
-        ? \`<div class="pb-2.5 border-b border-[#F3ECE0] flex items-center justify-between gap-2">
+        ? `<div class="pb-2.5 border-b border-[#F3ECE0] flex items-center justify-between gap-2">
               <div>
-                <div class="text-[#6E5C4F] font-medium mb-0.5">\${t.phoneLabel}</div>
-                <div class="font-bold text-sm text-[#2A1F18]">📞 \${c.phone}</div>
+                <div class="text-[#6E5C4F] font-medium mb-0.5">${t.phoneLabel}</div>
+                <div class="font-bold text-sm text-[#2A1F18]">📞 ${c.phone}</div>
               </div>
-              <a href="tel:\${cleanPhone}" class="px-3 py-2 rounded-xl bg-[#F3ECE0] text-[#2A1F18] font-bold">\${t.callBtn}</a>
-            </div>\` : '';
+              <a href="tel:${cleanPhone}" class="px-3 py-2 rounded-xl bg-[#F3ECE0] text-[#2A1F18] font-bold">${t.callBtn}</a>
+            </div>` : '';
 
       const tgRow = cleanTg
-        ? \`<div class="flex items-center justify-between gap-2">
+        ? `<div class="flex items-center justify-between gap-2">
               <div>
-                <div class="text-[#6E5C4F] font-medium mb-0.5">\${t.telegramLabel}</div>
-                <div class="font-bold text-sm text-amber-800">@\${cleanTg}</div>
+                <div class="text-[#6E5C4F] font-medium mb-0.5">${t.telegramLabel}</div>
+                <div class="font-bold text-sm text-amber-800">@${cleanTg}</div>
               </div>
-              <a href="https://t.me/\${cleanTg}" target="_blank" rel="noopener noreferrer" class="px-3 py-2 rounded-xl bg-amber-700 text-white font-bold">\${t.writeBtn}</a>
-            </div>\` : '';
+              <a href="https://t.me/${cleanTg}" target="_blank" rel="noopener noreferrer" class="px-3 py-2 rounded-xl bg-amber-700 text-white font-bold">${t.writeBtn}</a>
+            </div>` : '';
 
-      return \`
+      return `
         <div class="space-y-3">
           <div class="ikat-pattern border border-[#E5D8C5] rounded-2xl p-4 space-y-1.5">
-            <h2 class="font-display text-xl font-bold text-[#2A1F18]">\${getLocalizedCompanyField('name')}</h2>
-            <p class="text-xs text-[#6E5C4F] leading-relaxed">\${getLocalizedCompanyField('tagline')}</p>
+            <h2 class="font-display text-xl font-bold text-[#2A1F18]">${getLocalizedCompanyField('name')}</h2>
+            <p class="text-xs text-[#6E5C4F] leading-relaxed">${getLocalizedCompanyField('tagline')}</p>
           </div>
 
           <div class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl p-4 space-y-3 text-xs">
-            \${addressRow}
-            \${deliveryRow}
-            \${phoneRow}
-            \${tgRow}
+            ${addressRow}
+            ${deliveryRow}
+            ${phoneRow}
+            ${tgRow}
           </div>
 
           <button id="reopenOnboardingBtn" type="button" class="w-full py-2.5 rounded-xl bg-[#F3ECE0] border border-[#E5D8C5] text-[#2A1F18] text-xs font-bold">
-            \${t.helpGuide}
+            ${t.helpGuide}
           </button>
         </div>
-      \`;
+      `;
     }
 
     function render() {
@@ -1577,16 +1655,16 @@ const INDEX_HTML = `<!DOCTYPE html>
       const t = i18n[state.lang];
 
       if (!adminUnlocked) {
-        card.innerHTML = \`
+        card.innerHTML = `
           <div class="flex items-center justify-between">
-            <h3 class="font-display font-bold text-base text-[#2A1F18]">\${t.adminLoginTitle}</h3>
+            <h3 class="font-display font-bold text-base text-[#2A1F18]">${t.adminLoginTitle}</h3>
             <button id="closeAdminX" type="button" class="text-sm font-bold text-[#6E5C4F] px-2">✕</button>
           </div>
-          <label class="block text-xs font-semibold text-[#6E5C4F]">\${X('password')}</label>
+          <label class="block text-xs font-semibold text-[#6E5C4F]">${X('password')}</label>
           <input id="adminPassInput" type="password" autocomplete="current-password" class="w-full bg-[#FAF6F0] border border-[#E5D8C5] rounded-xl px-3.5 py-2.5 text-sm text-[#2A1F18] outline-none" />
-          <div id="adminCodeError" class="hidden text-xs font-semibold text-[#DC2626]">\${t.adminCodeError}</div>
-          <button id="submitAdminLoginBtn" type="button" class="w-full py-2.5 rounded-xl bg-amber-700 text-white text-xs font-bold">\${t.loginBtn}</button>
-        \`;
+          <div id="adminCodeError" class="hidden text-xs font-semibold text-[#DC2626]">${t.adminCodeError}</div>
+          <button id="submitAdminLoginBtn" type="button" class="w-full py-2.5 rounded-xl bg-amber-700 text-white text-xs font-bold">${t.loginBtn}</button>
+        `;
         document.getElementById('closeAdminX').addEventListener('click', closeAdminModal);
         const doLogin = async () => {
           const password = document.getElementById('adminPassInput').value;
@@ -1610,39 +1688,39 @@ const INDEX_HTML = `<!DOCTYPE html>
 
       const convRate = stats.visits > 0 ? ((stats.ordersSent / stats.visits) * 100).toFixed(1) : '0.0';
 
-      card.innerHTML = \`
+      card.innerHTML = `
         <div class="flex items-center justify-between border-b border-[#E5D8C5] pb-2.5">
-          <h3 class="font-display font-bold text-base text-[#2A1F18]">\${t.adminTitle}</h3>
+          <h3 class="font-display font-bold text-base text-[#2A1F18]">${t.adminTitle}</h3>
           <div class="flex items-center gap-2">
-            <button id="lockAdminBtn" type="button" class="text-[11px] font-semibold text-[#6E5C4F] bg-[#F3ECE0] px-2 py-1 rounded-lg">\${t.lockBtn}</button>
+            <button id="lockAdminBtn" type="button" class="text-[11px] font-semibold text-[#6E5C4F] bg-[#F3ECE0] px-2 py-1 rounded-lg">${t.lockBtn}</button>
             <button id="closeAdminX" type="button" class="text-sm font-bold text-[#6E5C4F] px-1.5">✕</button>
           </div>
         </div>
 
         <div class="grid grid-cols-3 gap-2 text-center">
           <div class="p-2.5 rounded-xl bg-[#FAF6F0] border border-[#E5D8C5]">
-            <div class="text-[10px] text-[#6E5C4F]">\${t.visitsLabel}</div>
-            <div class="text-sm font-extrabold text-[#2A1F18]">\${stats.visits}</div>
+            <div class="text-[10px] text-[#6E5C4F]">${t.visitsLabel}</div>
+            <div class="text-sm font-extrabold text-[#2A1F18]">${stats.visits}</div>
           </div>
           <div class="p-2.5 rounded-xl bg-[#FAF6F0] border border-[#E5D8C5]">
-            <div class="text-[10px] text-[#6E5C4F]">\${t.ordersLabel}</div>
-            <div class="text-sm font-extrabold text-[#2A1F18]">\${stats.ordersSent}</div>
+            <div class="text-[10px] text-[#6E5C4F]">${t.ordersLabel}</div>
+            <div class="text-sm font-extrabold text-[#2A1F18]">${stats.ordersSent}</div>
           </div>
           <div class="p-2.5 rounded-xl bg-[#FAF6F0] border border-[#E5D8C5]">
-            <div class="text-[10px] text-[#6E5C4F]">\${t.conversionLabel}</div>
-            <div class="text-sm font-extrabold text-amber-800">\${convRate}%</div>
+            <div class="text-[10px] text-[#6E5C4F]">${t.conversionLabel}</div>
+            <div class="text-sm font-extrabold text-amber-800">${convRate}%</div>
           </div>
         </div>
 
         <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
-          <button type="button" data-adm-tab="products" class="adm-tab shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold \${adminTab === 'products' ? 'bg-amber-700 text-white' : 'bg-[#F3ECE0] text-[#2A1F18]'}">\${t.admTabProducts}</button>
-          <button type="button" data-adm-tab="categories" class="adm-tab shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold \${adminTab === 'categories' ? 'bg-amber-700 text-white' : 'bg-[#F3ECE0] text-[#2A1F18]'}">\${t.admTabCategories}</button>
-          <button type="button" data-adm-tab="news" class="adm-tab shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold \${adminTab === 'news' ? 'bg-amber-700 text-white' : 'bg-[#F3ECE0] text-[#2A1F18]'}">\${t.admTabNews}</button>
-          <button type="button" data-adm-tab="company" class="adm-tab shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold \${adminTab === 'company' ? 'bg-amber-700 text-white' : 'bg-[#F3ECE0] text-[#2A1F18]'}">\${t.admTabCompany}</button>
+          <button type="button" data-adm-tab="products" class="adm-tab shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold ${adminTab === 'products' ? 'bg-amber-700 text-white' : 'bg-[#F3ECE0] text-[#2A1F18]'}">${t.admTabProducts}</button>
+          <button type="button" data-adm-tab="categories" class="adm-tab shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold ${adminTab === 'categories' ? 'bg-amber-700 text-white' : 'bg-[#F3ECE0] text-[#2A1F18]'}">${t.admTabCategories}</button>
+          <button type="button" data-adm-tab="news" class="adm-tab shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold ${adminTab === 'news' ? 'bg-amber-700 text-white' : 'bg-[#F3ECE0] text-[#2A1F18]'}">${t.admTabNews}</button>
+          <button type="button" data-adm-tab="company" class="adm-tab shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold ${adminTab === 'company' ? 'bg-amber-700 text-white' : 'bg-[#F3ECE0] text-[#2A1F18]'}">${t.admTabCompany}</button>
         </div>
 
         <div id="adminBody" class="space-y-3 text-xs"></div>
-      \`;
+      `;
 
       document.getElementById('closeAdminX').addEventListener('click', closeAdminModal);
       document.getElementById('lockAdminBtn').addEventListener('click', async () => {
@@ -1680,83 +1758,83 @@ const INDEX_HTML = `<!DOCTYPE html>
         const initColor = d ? d.color : (editingProd ? editingProd.colorName : '');
 
         const draftThumbs = draftProductImages.length
-          ? \`<div class="flex flex-wrap gap-1.5 pt-1">
-              \${draftProductImages.map((src, idx) => \`<div class="relative w-14 h-14 rounded-lg overflow-hidden border border-[#E5D8C5]">
-                    <img src="\${src}" class="w-full h-full object-cover" />
-                    <button type="button" data-rm-draft-img="\${idx}" class="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-red-600 text-white text-[10px] font-bold leading-none">✕</button>
-                  </div>\`).join('')}
-            </div>\`
+          ? `<div class="flex flex-wrap gap-1.5 pt-1">
+              ${draftProductImages.map((src, idx) => `<div class="relative w-14 h-14 rounded-lg overflow-hidden border border-[#E5D8C5]">
+                    <img src="${src}" class="w-full h-full object-cover" />
+                    <button type="button" data-rm-draft-img="${idx}" class="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-red-600 text-white text-[10px] font-bold leading-none">✕</button>
+                  </div>`).join('')}
+            </div>`
           : '';
 
         const activeList = state.products.filter((p) => p.active !== false);
         const archivedList = state.products.filter((p) => p.active === false);
 
-        body.innerHTML = \`
+        body.innerHTML = `
           <div class="p-3 rounded-xl bg-[#FAF6F0] border border-[#E5D8C5] space-y-2">
             <div class="flex items-center justify-between">
-              <div class="font-bold text-[#2A1F18]">\${formTitle}</div>
-              \${editingProd ? \`<button id="cancelEditProdBtn" type="button" class="text-[11px] font-semibold text-[#6E5C4F]">\${t.cancelEditBtn}</button>\` : ''}
+              <div class="font-bold text-[#2A1F18]">${formTitle}</div>
+              ${editingProd ? `<button id="cancelEditProdBtn" type="button" class="text-[11px] font-semibold text-[#6E5C4F]">${t.cancelEditBtn}</button>` : ''}
             </div>
-            <input id="newProdName" type="text" value="\${escapeHtml(initName)}" placeholder="\${t.prodNamePlaceholder}" class="w-full bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
+            <input id="newProdName" type="text" value="${escapeHtml(initName)}" placeholder="${t.prodNamePlaceholder}" class="w-full bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
             <div class="grid grid-cols-2 gap-2">
               <select id="newProdCat" class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2 py-2">
-                \${state.categories.map((c) => \`<option value="\${c.id}" \${c.id === initCat ? 'selected' : ''}>\${getLocalizedCategoryName(c)}</option>\`).join('')}
+                ${state.categories.map((c) => `<option value="${c.id}" ${c.id === initCat ? 'selected' : ''}>${getLocalizedCategoryName(c)}</option>`).join('')}
               </select>
               <select id="newProdSub" class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2 py-2">
-                <option value="">\${t.noSubSelect}</option>
-                \${subsForCat.map((s) => \`<option value="\${s.id}" \${s.id === initSub ? 'selected' : ''}>\${getLocalizedSubcategoryName(s)}</option>\`).join('')}
+                <option value="">${t.noSubSelect}</option>
+                ${subsForCat.map((s) => `<option value="${s.id}" ${s.id === initSub ? 'selected' : ''}>${getLocalizedSubcategoryName(s)}</option>`).join('')}
               </select>
             </div>
             <div class="grid grid-cols-2 gap-2">
-              <input id="newProdPrice" type="number" value="\${initPrice}" placeholder="\${t.prodPricePlaceholder}" class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
-              <input id="newProdSale" type="number" value="\${initSale}" placeholder="\${t.prodSalePlaceholder}" class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
+              <input id="newProdPrice" type="number" value="${initPrice}" placeholder="${t.prodPricePlaceholder}" class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
+              <input id="newProdSale" type="number" value="${initSale}" placeholder="${t.prodSalePlaceholder}" class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
             </div>
             <div class="grid grid-cols-2 gap-2">
               <select id="newProdUnit" class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2 py-2">
-                <option value="meter" \${initUnit === 'meter' ? 'selected' : ''}>\${t.unitMeter}</option>
-                <option value="piece" \${initUnit === 'piece' ? 'selected' : ''}>\${t.unitPiece}</option>
+                <option value="meter" ${initUnit === 'meter' ? 'selected' : ''}>${t.unitMeter}</option>
+                <option value="piece" ${initUnit === 'piece' ? 'selected' : ''}>${t.unitPiece}</option>
               </select>
-              <input id="newProdColor" type="text" value="\${escapeHtml(initColor)}" placeholder="\${t.prodColorPlaceholder}" class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
+              <input id="newProdColor" type="text" value="${escapeHtml(initColor)}" placeholder="${t.prodColorPlaceholder}" class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
             </div>
             <div class="space-y-1">
-              <label class="block text-[11px] font-semibold text-[#6E5C4F]">\${t.addImagesLabel}</label>
+              <label class="block text-[11px] font-semibold text-[#6E5C4F]">${t.addImagesLabel}</label>
               <input id="newProdImages" type="file" accept="image/*" multiple class="w-full bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2 py-1.5 text-[11px]" />
-              <div id="draftImgCount" class="text-[11px] text-amber-800 font-semibold">\${draftProductImages.length} \${t.imagesSelectedCount}</div>
-              \${draftThumbs}
+              <div id="draftImgCount" class="text-[11px] text-amber-800 font-semibold">${draftProductImages.length} ${t.imagesSelectedCount}</div>
+              ${draftThumbs}
             </div>
-            <button id="addProdBtn" type="button" class="w-full py-2 rounded-lg bg-amber-700 text-white font-bold">\${editingProd ? t.saveBtn : t.addBtn}</button>
+            <button id="addProdBtn" type="button" class="w-full py-2 rounded-lg bg-amber-700 text-white font-bold">${editingProd ? t.saveBtn : t.addBtn}</button>
           </div>
 
           <div class="space-y-1.5 max-h-48 overflow-y-auto">
-            <div class="font-bold text-[#2A1F18] text-[11px]">\${t.activeProductsTitle} (\${activeList.length})</div>
-            \${activeList.map((p) => {
+            <div class="font-bold text-[#2A1F18] text-[11px]">${t.activeProductsTitle} (${activeList.length})</div>
+            ${activeList.map((p) => {
                 const sub = p.subcategoryId ? state.subcategories.find((s) => s.id === p.subcategoryId) : null;
-                return \`<div class="flex items-center justify-between p-2.5 rounded-xl bg-[#FAF6F0] border border-[#E5D8C5] gap-2">
+                return `<div class="flex items-center justify-between p-2.5 rounded-xl bg-[#FAF6F0] border border-[#E5D8C5] gap-2">
                   <div class="min-w-0">
-                    <div class="font-bold text-[#2A1F18] truncate">\${getLocalizedProductField(p, 'name')} (\${(p.images || []).length})</div>
-                    <div class="text-[11px] text-[#6E5C4F]">\${formatPrice(effectivePrice(p))} / \${p.unit === 'meter' ? t.meterUnit : t.pieceUnit}\${sub ? \` · \${getLocalizedSubcategoryName(sub)}\` : ''}</div>
+                    <div class="font-bold text-[#2A1F18] truncate">${getLocalizedProductField(p, 'name')} (${(p.images || []).length})</div>
+                    <div class="text-[11px] text-[#6E5C4F]">${formatPrice(effectivePrice(p))} / ${p.unit === 'meter' ? t.meterUnit : t.pieceUnit}${sub ? ` · ${getLocalizedSubcategoryName(sub)}` : ''}</div>
                   </div>
                   <div class="flex items-center gap-2 shrink-0">
-                    <button type="button" data-edit-prod="\${p.id}" class="text-blue-700 font-bold">\${t.editBtn}</button>
-                    <button type="button" data-archive-prod="\${p.id}" class="text-amber-800 font-bold">\${t.archiveBtn}</button>
-                    <button type="button" data-del-prod="\${p.id}" class="text-[#DC2626] font-bold">\${t.deleteBtn}</button>
+                    <button type="button" data-edit-prod="${p.id}" class="text-blue-700 font-bold">${t.editBtn}</button>
+                    <button type="button" data-archive-prod="${p.id}" class="text-amber-800 font-bold">${t.archiveBtn}</button>
+                    <button type="button" data-del-prod="${p.id}" class="text-[#DC2626] font-bold">${t.deleteBtn}</button>
                   </div>
-                </div>\`;
+                </div>`;
               }).join('')}
 
-            \${archivedList.length ? \`<div class="font-bold text-[#6E5C4F] text-[11px] pt-2">\${t.archivedProductsTitle} (\${archivedList.length})</div>
-                   \${archivedList.map((p) => \`<div class="flex items-center justify-between p-2.5 rounded-xl bg-[#F3ECE0]/70 border border-[#E5D8C5] gap-2 opacity-85">
+            ${archivedList.length ? `<div class="font-bold text-[#6E5C4F] text-[11px] pt-2">${t.archivedProductsTitle} (${archivedList.length})</div>
+                   ${archivedList.map((p) => `<div class="flex items-center justify-between p-2.5 rounded-xl bg-[#F3ECE0]/70 border border-[#E5D8C5] gap-2 opacity-85">
                          <div class="min-w-0">
-                           <div class="font-bold text-[#2A1F18] truncate">\${getLocalizedProductField(p, 'name')} <span class="text-[10px] text-[#6E5C4F]">(\${t.archivedBadge})</span></div>
+                           <div class="font-bold text-[#2A1F18] truncate">${getLocalizedProductField(p, 'name')} <span class="text-[10px] text-[#6E5C4F]">(${t.archivedBadge})</span></div>
                          </div>
                          <div class="flex items-center gap-2 shrink-0">
-                           <button type="button" data-edit-prod="\${p.id}" class="text-blue-700 font-bold">\${t.editBtn}</button>
-                           <button type="button" data-unarchive-prod="\${p.id}" class="text-emerald-700 font-bold">\${t.unarchiveBtn}</button>
-                           <button type="button" data-del-prod="\${p.id}" class="text-[#DC2626] font-bold">\${t.deleteBtn}</button>
+                           <button type="button" data-edit-prod="${p.id}" class="text-blue-700 font-bold">${t.editBtn}</button>
+                           <button type="button" data-unarchive-prod="${p.id}" class="text-emerald-700 font-bold">${t.unarchiveBtn}</button>
+                           <button type="button" data-del-prod="${p.id}" class="text-[#DC2626] font-bold">${t.deleteBtn}</button>
                          </div>
-                       </div>\`).join('')}\` : ''}
+                       </div>`).join('')}` : ''}
           </div>
-        \`;
+        `;
 
         const prodCatSel = document.getElementById('newProdCat');
         if (prodCatSel) {
@@ -1885,77 +1963,77 @@ const INDEX_HTML = `<!DOCTYPE html>
         const parentCatForSub = editingSub ? editingSub.categoryId : adminSubParentCatId;
         const currentSubs = state.subcategories.filter((s) => s.categoryId === parentCatForSub);
 
-        body.innerHTML = \`
+        body.innerHTML = `
           <div class="p-3 rounded-xl bg-[#FAF6F0] border border-[#E5D8C5] space-y-2">
             <div class="flex items-center justify-between">
-              <div class="font-bold text-[#2A1F18]">\${editingCat ? t.editCategoryTitle : t.mainCategoriesTitle}</div>
-              \${editingCat ? \`<button id="cancelEditCatBtn" type="button" class="text-[11px] font-semibold text-[#6E5C4F]">\${t.cancelEditBtn}</button>\` : ''}
+              <div class="font-bold text-[#2A1F18]">${editingCat ? t.editCategoryTitle : t.mainCategoriesTitle}</div>
+              ${editingCat ? `<button id="cancelEditCatBtn" type="button" class="text-[11px] font-semibold text-[#6E5C4F]">${t.cancelEditBtn}</button>` : ''}
             </div>
             <div class="flex gap-2">
-              <input id="newCatIconInput" type="text" value="\${escapeHtml(initCatIcon)}" maxlength="4" class="w-12 text-center bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2 py-2" />
-              <input id="newCatNameInput" type="text" value="\${escapeHtml(initCatName)}" placeholder="\${t.addCategoryPlaceholder}" class="flex-1 bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
+              <input id="newCatIconInput" type="text" value="${escapeHtml(initCatIcon)}" maxlength="4" class="w-12 text-center bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2 py-2" />
+              <input id="newCatNameInput" type="text" value="${escapeHtml(initCatName)}" placeholder="${t.addCategoryPlaceholder}" class="flex-1 bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
             </div>
 
             <div class="flex items-center justify-between bg-[#FFFDF9] p-2 rounded-lg border border-[#E5D8C5]">
               <label class="flex items-center gap-1.5 text-xs font-semibold text-amber-900 cursor-pointer">
-                <input id="newCatIsExcl" type="checkbox" \${initCatExcl ? 'checked' : ''} class="rounded text-amber-700 focus:ring-amber-700" />
+                <input id="newCatIsExcl" type="checkbox" ${initCatExcl ? 'checked' : ''} class="rounded text-amber-700 focus:ring-amber-700" />
                 <span>🔒 Eksklyuziv bo'lim</span>
               </label>
-              <input id="newCatPass" type="text" value="\${escapeHtml(initCatPass)}" placeholder="Kirish kodi" class="w-24 bg-[#FAF6F0] border border-[#E5D8C5] rounded px-2 py-1 text-xs font-bold text-center" />
+              <input id="newCatPass" type="text" value="${escapeHtml(initCatPass)}" placeholder="Kirish kodi" class="w-24 bg-[#FAF6F0] border border-[#E5D8C5] rounded px-2 py-1 text-xs font-bold text-center" />
             </div>
 
-            <button id="addCatBtn" type="button" class="w-full py-2 rounded-lg bg-amber-700 text-white font-bold">\${editingCat ? t.saveBtn : t.addBtn}</button>
+            <button id="addCatBtn" type="button" class="w-full py-2 rounded-lg bg-amber-700 text-white font-bold">${editingCat ? t.saveBtn : t.addBtn}</button>
           </div>
 
           <div class="space-y-1.5 max-h-36 overflow-y-auto">
-            \${state.categories
+            ${state.categories
               .map(
-                (c, idx) => \`<div class="flex items-center justify-between p-2 rounded-xl bg-[#FAF6F0] border border-[#E5D8C5] font-semibold text-[#2A1F18] gap-2">
+                (c, idx) => `<div class="flex items-center justify-between p-2 rounded-xl bg-[#FAF6F0] border border-[#E5D8C5] font-semibold text-[#2A1F18] gap-2">
                   <div class="flex items-center gap-1 min-w-0">
-                    <button type="button" data-move-cat="\${idx}" data-dir="-1" class="px-1.5 py-0.5 rounded bg-[#FFFDF9] border border-[#E5D8C5] text-xs font-bold text-[#6E5C4F]">⬆</button>
-                    <button type="button" data-move-cat="\${idx}" data-dir="1" class="px-1.5 py-0.5 rounded bg-[#FFFDF9] border border-[#E5D8C5] text-xs font-bold text-[#6E5C4F]">⬇</button>
-                    <span class="truncate ml-1">\${c.icon || '🏷️'} \${getLocalizedCategoryName(c)}\${c.isExclusive ? ' 🔒' : ''}</span>
+                    <button type="button" data-move-cat="${idx}" data-dir="-1" class="px-1.5 py-0.5 rounded bg-[#FFFDF9] border border-[#E5D8C5] text-xs font-bold text-[#6E5C4F]">⬆</button>
+                    <button type="button" data-move-cat="${idx}" data-dir="1" class="px-1.5 py-0.5 rounded bg-[#FFFDF9] border border-[#E5D8C5] text-xs font-bold text-[#6E5C4F]">⬇</button>
+                    <span class="truncate ml-1">${c.icon || '🏷️'} ${getLocalizedCategoryName(c)}${c.isExclusive ? ' 🔒' : ''}</span>
                   </div>
                   <div class="flex items-center gap-2 shrink-0">
-                    <button type="button" data-edit-cat="\${c.id}" class="text-blue-700 font-bold">\${t.editBtn}</button>
-                    <button type="button" data-del-cat="\${c.id}" class="text-[#DC2626] font-bold">\${t.deleteBtn}</button>
+                    <button type="button" data-edit-cat="${c.id}" class="text-blue-700 font-bold">${t.editBtn}</button>
+                    <button type="button" data-del-cat="${c.id}" class="text-[#DC2626] font-bold">${t.deleteBtn}</button>
                   </div>
-                </div>\`
+                </div>`
               )
               .join('')}
           </div>
 
           <div class="p-3 rounded-xl bg-amber-50/60 border border-amber-200 space-y-2">
             <div class="flex items-center justify-between">
-              <div class="font-bold text-[#2A1F18]">\${editingSub ? t.editSubCategoryTitle : t.subCategoriesTitle}</div>
-              \${editingSub ? \`<button id="cancelEditSubBtn" type="button" class="text-[11px] font-semibold text-[#6E5C4F]">\${t.cancelEditBtn}</button>\` : ''}
+              <div class="font-bold text-[#2A1F18]">${editingSub ? t.editSubCategoryTitle : t.subCategoriesTitle}</div>
+              ${editingSub ? `<button id="cancelEditSubBtn" type="button" class="text-[11px] font-semibold text-[#6E5C4F]">${t.cancelEditBtn}</button>` : ''}
             </div>
             <select id="subParentCatSelect" class="w-full bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2.5 py-2 font-semibold">
-              \${state.categories.map((c) => \`<option value="\${c.id}" \${c.id === parentCatForSub ? 'selected' : ''}>\${c.icon || '🏷️'} \${getLocalizedCategoryName(c)}</option>\`).join('')}
+              ${state.categories.map((c) => `<option value="${c.id}" ${c.id === parentCatForSub ? 'selected' : ''}>${c.icon || '🏷️'} ${getLocalizedCategoryName(c)}</option>`).join('')}
             </select>
             <div class="flex gap-2">
-              <input id="newSubNameInput" type="text" value="\${escapeHtml(initSubName)}" placeholder="\${t.addSubCategoryPlaceholder}" class="flex-1 bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
-              <button id="addSubBtn" type="button" class="px-3 py-2 rounded-lg bg-amber-700 text-white font-bold shrink-0">\${editingSub ? t.saveBtn : t.addBtn}</button>
+              <input id="newSubNameInput" type="text" value="${escapeHtml(initSubName)}" placeholder="${t.addSubCategoryPlaceholder}" class="flex-1 bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
+              <button id="addSubBtn" type="button" class="px-3 py-2 rounded-lg bg-amber-700 text-white font-bold shrink-0">${editingSub ? t.saveBtn : t.addBtn}</button>
             </div>
             <div class="space-y-1.5 max-h-32 overflow-y-auto pt-1">
-              \${currentSubs
+              ${currentSubs
                 .map(
-                  (s, sIdx) => \`<div class="flex items-center justify-between p-1.5 rounded-lg bg-[#FFFDF9] border border-[#E5D8C5] font-semibold text-[#2A1F18] gap-2">
+                  (s, sIdx) => `<div class="flex items-center justify-between p-1.5 rounded-lg bg-[#FFFDF9] border border-[#E5D8C5] font-semibold text-[#2A1F18] gap-2">
                     <div class="flex items-center gap-1 min-w-0">
-                      <button type="button" data-move-sub="\${sIdx}" data-dir="-1" class="px-1.5 py-0.5 rounded bg-[#FAF6F0] border border-[#E5D8C5] text-[10px] font-bold text-[#6E5C4F]">⬆</button>
-                      <button type="button" data-move-sub="\${sIdx}" data-dir="1" class="px-1.5 py-0.5 rounded bg-[#FAF6F0] border border-[#E5D8C5] text-[10px] font-bold text-[#6E5C4F]">⬇</button>
-                      <span class="truncate ml-1">↳ \${getLocalizedSubcategoryName(s)}</span>
+                      <button type="button" data-move-sub="${sIdx}" data-dir="-1" class="px-1.5 py-0.5 rounded bg-[#FAF6F0] border border-[#E5D8C5] text-[10px] font-bold text-[#6E5C4F]">⬆</button>
+                      <button type="button" data-move-sub="${sIdx}" data-dir="1" class="px-1.5 py-0.5 rounded bg-[#FAF6F0] border border-[#E5D8C5] text-[10px] font-bold text-[#6E5C4F]">⬇</button>
+                      <span class="truncate ml-1">↳ ${getLocalizedSubcategoryName(s)}</span>
                     </div>
                     <div class="flex items-center gap-2 shrink-0">
-                      <button type="button" data-edit-sub="\${s.id}" class="text-blue-700 font-bold">\${t.editBtn}</button>
-                      <button type="button" data-del-sub="\${s.id}" class="text-[#DC2626] font-bold">\${t.deleteBtn}</button>
+                      <button type="button" data-edit-sub="${s.id}" class="text-blue-700 font-bold">${t.editBtn}</button>
+                      <button type="button" data-del-sub="${s.id}" class="text-[#DC2626] font-bold">${t.deleteBtn}</button>
                     </div>
-                  </div>\`
+                  </div>`
                 )
                 .join('')}
             </div>
           </div>
-        \`;
+        `;
 
         body.querySelectorAll('[data-move-cat]').forEach(btn => {
           btn.addEventListener('click', () => {
@@ -2075,30 +2153,30 @@ const INDEX_HTML = `<!DOCTYPE html>
         const initNewsTitle = editingNews ? editingNews.title : '';
         const initNewsText = editingNews ? editingNews.text : '';
 
-        body.innerHTML = \`
+        body.innerHTML = `
           <div class="p-3 rounded-xl bg-[#FAF6F0] border border-[#E5D8C5] space-y-2">
             <div class="flex items-center justify-between">
-              <div class="font-bold text-[#2A1F18]">\${editingNews ? t.editNewsTitle : t.addNewsTitle}</div>
-              \${editingNews ? \`<button id="cancelEditNewsBtn" type="button" class="text-[11px] font-semibold text-[#6E5C4F]">\${t.cancelEditBtn}</button>\` : ''}
+              <div class="font-bold text-[#2A1F18]">${editingNews ? t.editNewsTitle : t.addNewsTitle}</div>
+              ${editingNews ? `<button id="cancelEditNewsBtn" type="button" class="text-[11px] font-semibold text-[#6E5C4F]">${t.cancelEditBtn}</button>` : ''}
             </div>
-            <input id="newNewsTitle" type="text" value="\${escapeHtml(initNewsTitle)}" placeholder="\${t.newsTitlePlaceholder}" class="w-full bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
-            <textarea id="newNewsText" rows="2" placeholder="\${t.newsTextPlaceholder}" class="w-full bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2.5 py-2">\${escapeHtml(initNewsText)}</textarea>
-            <button id="addNewsBtn" type="button" class="w-full py-2 rounded-lg bg-amber-700 text-white font-bold">\${editingNews ? t.saveBtn : t.publishBtn}</button>
+            <input id="newNewsTitle" type="text" value="${escapeHtml(initNewsTitle)}" placeholder="${t.newsTitlePlaceholder}" class="w-full bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
+            <textarea id="newNewsText" rows="2" placeholder="${t.newsTextPlaceholder}" class="w-full bg-[#FFFDF9] border border-[#E5D8C5] rounded-lg px-2.5 py-2">${escapeHtml(initNewsText)}</textarea>
+            <button id="addNewsBtn" type="button" class="w-full py-2 rounded-lg bg-amber-700 text-white font-bold">${editingNews ? t.saveBtn : t.publishBtn}</button>
           </div>
           <div class="space-y-1.5 max-h-40 overflow-y-auto">
-            \${state.news
+            ${state.news
               .map(
-                (n) => \`<div class="flex items-center justify-between p-2.5 rounded-xl bg-[#FAF6F0] border border-[#E5D8C5] gap-2">
-                  <span class="font-semibold truncate pr-2">\${getLocalizedNewsField(n, 'title')}</span>
+                (n) => `<div class="flex items-center justify-between p-2.5 rounded-xl bg-[#FAF6F0] border border-[#E5D8C5] gap-2">
+                  <span class="font-semibold truncate pr-2">${getLocalizedNewsField(n, 'title')}</span>
                   <div class="flex items-center gap-2 shrink-0">
-                    <button type="button" data-edit-news="\${n.id}" class="text-blue-700 font-bold">\${t.editBtn}</button>
-                    <button type="button" data-del-news="\${n.id}" class="text-[#DC2626] font-bold">\${t.deleteBtn}</button>
+                    <button type="button" data-edit-news="${n.id}" class="text-blue-700 font-bold">${t.editBtn}</button>
+                    <button type="button" data-del-news="${n.id}" class="text-[#DC2626] font-bold">${t.deleteBtn}</button>
                   </div>
-                </div>\`
+                </div>`
               )
               .join('')}
           </div>
-        \`;
+        `;
 
         const cancelEditNewsBtn = document.getElementById('cancelEditNewsBtn');
         if (cancelEditNewsBtn) {
@@ -2141,18 +2219,18 @@ const INDEX_HTML = `<!DOCTYPE html>
         });
       } else if (adminTab === 'company') {
         const c = state.company;
-        body.innerHTML = \`
+        body.innerHTML = `
           <div class="space-y-2">
-            <input id="cmpName" type="text" value="\${escapeHtml(c.name)}" placeholder="\${getLocalizedCompanyField('name')}" class="w-full bg-[#FAF6F0] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
-            <input id="cmpTagline" type="text" value="\${escapeHtml(c.tagline)}" placeholder="Qisqa tavsif" class="w-full bg-[#FAF6F0] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
-            <input id="cmpPhone" type="text" value="\${escapeHtml(c.phone)}" placeholder="\${t.phoneLabel}" class="w-full bg-[#FAF6F0] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
-            <input id="cmpTg" type="text" value="\${escapeHtml(c.telegram)}" placeholder="\${t.telegramLabel} (@username)" class="w-full bg-[#FAF6F0] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
-            <input id="cmpAddr" type="text" value="\${escapeHtml(c.address)}" placeholder="\${t.addressLabel}" class="w-full bg-[#FAF6F0] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
-            <textarea id="cmpDeliv" rows="2" placeholder="\${t.deliveryLabel}" class="w-full bg-[#FAF6F0] border border-[#E5D8C5] rounded-lg px-2.5 py-2">\${escapeHtml(c.deliveryInfo)}</textarea>
+            <input id="cmpName" type="text" value="${escapeHtml(c.name)}" placeholder="${getLocalizedCompanyField('name')}" class="w-full bg-[#FAF6F0] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
+            <input id="cmpTagline" type="text" value="${escapeHtml(c.tagline)}" placeholder="Qisqa tavsif" class="w-full bg-[#FAF6F0] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
+            <input id="cmpPhone" type="text" value="${escapeHtml(c.phone)}" placeholder="${t.phoneLabel}" class="w-full bg-[#FAF6F0] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
+            <input id="cmpTg" type="text" value="${escapeHtml(c.telegram)}" placeholder="${t.telegramLabel} (@username)" class="w-full bg-[#FAF6F0] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
+            <input id="cmpAddr" type="text" value="${escapeHtml(c.address)}" placeholder="${t.addressLabel}" class="w-full bg-[#FAF6F0] border border-[#E5D8C5] rounded-lg px-2.5 py-2" />
+            <textarea id="cmpDeliv" rows="2" placeholder="${t.deliveryLabel}" class="w-full bg-[#FAF6F0] border border-[#E5D8C5] rounded-lg px-2.5 py-2">${escapeHtml(c.deliveryInfo)}</textarea>
 
-            <button id="saveCmpBtn" type="button" class="w-full py-2 rounded-lg bg-amber-700 text-white font-bold">\${t.saveBtn}</button>
+            <button id="saveCmpBtn" type="button" class="w-full py-2 rounded-lg bg-amber-700 text-white font-bold">${t.saveBtn}</button>
           </div>
-        \`;
+        `;
         document.getElementById('saveCmpBtn').addEventListener('click', () => {
           state.company.name = document.getElementById('cmpName').value.trim() || 'Adraschi Amaki';
           state.company.tagline = document.getElementById('cmpTagline').value.trim();
@@ -2224,114 +2302,9 @@ const INDEX_HTML = `<!DOCTYPE html>
   </script>
 </body>
 </html>
-`;
+'''
 
-// ---------- Server ----------
-const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://localhost');
-  const pathname = decodeURIComponent(url.pathname);
-  const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
 
-  try {
-    // --- API ---
-    if (pathname === '/api/data' && req.method === 'GET') {
-      let unlockMap = {};
-      try {
-        unlockMap = JSON.parse(url.searchParams.get('u') || '{}') || {};
-      } catch (e) {}
-      return send(res, 200, publicData(unlockMap));
-    }
-
-    if (pathname === '/api/unlock' && req.method === 'POST') {
-      if (tooManyAttempts(ip)) return send(res, 429, { error: 'Ko\'p urinish. Keyinroq urinib ko\'ring' });
-      const body = await readBody(req, 10000);
-      const cat = db.categories.find((c) => c.id === body.categoryId);
-      if (cat && cat.passcode && String(body.code || '') === cat.passcode) {
-        return send(res, 200, { ok: true });
-      }
-      addAttempt(ip);
-      return send(res, 403, { error: 'Kod noto\'g\'ri' });
-    }
-
-    if (pathname === '/api/track' && req.method === 'POST') {
-      const body = await readBody(req, 10000);
-      if (body.type === 'visit') db.stats.visits += 1;
-      else if (body.type === 'order') db.stats.ordersSent += 1;
-      else return send(res, 400, { error: 'type' });
-      saveDb();
-      return send(res, 200, { ok: true });
-    }
-
-    if (pathname === '/api/login' && req.method === 'POST') {
-      if (tooManyAttempts(ip)) return send(res, 429, { error: 'Ko\'p urinish. Keyinroq urinib ko\'ring' });
-      const body = await readBody(req, 10000);
-      const given = Buffer.from(String(body.password || ''));
-      const real = Buffer.from(ADMIN_PASSWORD);
-      const ok = ADMIN_PASSWORD && given.length === real.length && crypto.timingSafeEqual(given, real);
-      if (!ok) {
-        addAttempt(ip);
-        return send(res, 401, { error: 'Parol noto\'g\'ri' });
-      }
-      return send(res, 200, { token: makeToken() });
-    }
-
-    if (pathname === '/api/admin/data') {
-      if (!isAdmin(req)) return send(res, 401, { error: 'Ruxsat yo\'q' });
-      if (req.method === 'GET') {
-        return send(res, 200, {
-          categories: db.categories,
-          subcategories: db.subcategories,
-          products: db.products,
-          news: db.news,
-          company: db.company,
-          stats: db.stats
-        });
-      }
-      if (req.method === 'PUT') {
-        const body = await readBody(req);
-        for (const k of ['categories', 'subcategories', 'products', 'news']) {
-          if (!Array.isArray(body[k])) return send(res, 400, { error: k + ' massiv emas' });
-        }
-        db.categories = body.categories;
-        db.subcategories = body.subcategories;
-        db.products = body.products;
-        db.news = body.news;
-        db.company = body.company && typeof body.company === 'object' ? body.company : {};
-        saveDb();
-        return send(res, 200, { ok: true });
-      }
-    }
-
-    if (pathname === '/api/admin/upload' && req.method === 'POST') {
-      if (!isAdmin(req)) return send(res, 401, { error: 'Ruxsat yo\'q' });
-      const body = await readBody(req);
-      const m = /^data:image\/(jpeg|png|webp);base64,(.+)$/.exec(String(body.data || ''));
-      if (!m) return send(res, 400, { error: 'Rasm formati noto\'g\'ri' });
-      const ext = m[1] === 'jpeg' ? 'jpg' : m[1];
-      const buf = Buffer.from(m[2], 'base64');
-      if (buf.length > 8 * 1024 * 1024) return send(res, 400, { error: 'Rasm juda katta' });
-      const name = Date.now() + '-' + crypto.randomBytes(4).toString('hex') + '.' + ext;
-      fs.writeFileSync(path.join(UPLOAD_DIR, name), buf);
-      return send(res, 200, { url: '/uploads/' + name });
-    }
-
-    if (pathname.startsWith('/api/')) return send(res, 404, { error: 'Topilmadi' });
-
-    // --- Rasmlar ---
-    if (pathname.startsWith('/uploads/')) {
-      return serveFile(res, UPLOAD_DIR, pathname.slice('/uploads/'.length), 'public, max-age=31536000, immutable');
-    }
-
-    // --- Sayt ---
-    if (pathname === '/' || pathname === '/index.html') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
-      return res.end(INDEX_HTML);
-    }
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    return res.end('Topilmadi');
-  } catch (e) {
-    return send(res, 500, { error: e.message || 'Server xatosi' });
-  }
-});
-
-server.listen(PORT, () => console.log('Server ishga tushdi: port ' + PORT + ', data: ' + DATA_DIR));
+if __name__ == '__main__':
+    print('Server ishga tushdi: port %d, data: %s' % (PORT, DATA_DIR), flush=True)
+    app.run(host='0.0.0.0', port=PORT, threaded=True)
