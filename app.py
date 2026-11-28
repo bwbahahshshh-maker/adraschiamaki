@@ -160,6 +160,28 @@ HTML_PAGE = """<!DOCTYPE html>
   </div>
 
   <script>
+    const memoryStorage = {};
+    function safeGetStorage(key) {
+      try {
+        if (window.localStorage) {
+          const val = window.localStorage.getItem(key);
+          if (val !== null) return val;
+        }
+      } catch (e) {}
+      return Object.prototype.hasOwnProperty.call(memoryStorage, key) ? memoryStorage[key] : null;
+    }
+
+    function safeSetStorage(key, value) {
+      memoryStorage[key] = String(value);
+      try {
+        if (window.localStorage) {
+          window.localStorage.setItem(key, String(value));
+          return true;
+        }
+      } catch (e) {}
+      return false;
+    }
+
     const tg = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
     try {
       if (tg && typeof tg.ready === 'function') tg.ready();
@@ -228,7 +250,7 @@ HTML_PAGE = """<!DOCTYPE html>
         id: 'prod-1',
         categoryId: 'cat-fabrics',
         subcategoryId: 'sub-adras',
-        name: 'Marg\'ilon Zumrad Adras',
+        name: "Marg'ilon Zumrad Adras",
         price: 85000,
         salePrice: 75000,
         unit: 'meter',
@@ -502,7 +524,7 @@ HTML_PAGE = """<!DOCTYPE html>
         saveBtn: 'Saqlash',
         savedToast: 'Saqlandi',
         storageFullNoImgToast: "Rasm xotirasi to'ldi, lekin matnli ma'lumot saqlandi",
-        storageBlockedToast: "Brauzer xotirasi cheklangan (oddiy rejimda kiring)",
+        storageBlockedToast: "Brauzer xotirasi cheklangan (vaqtinchalik xotirada ishlayapti)",
         addNewsTitle: "Yangi e'lon qo'shish",
         editNewsTitle: "E'lonni tahrirlash",
         newsTitlePlaceholder: 'Sarlavha',
@@ -579,10 +601,8 @@ HTML_PAGE = """<!DOCTYPE html>
 
     function findSavedStateRaw() {
       for (const key of ALL_KNOWN_STATE_KEYS) {
-        try {
-          const raw = localStorage.getItem(key);
-          if (raw) return raw;
-        } catch (e) {}
+        const raw = safeGetStorage(key);
+        if (raw) return raw;
       }
       return null;
     }
@@ -635,7 +655,7 @@ HTML_PAGE = """<!DOCTYPE html>
     function loadAnalytics() {
       for (const key of ALL_KNOWN_ANALYTICS_KEYS) {
         try {
-          const raw = localStorage.getItem(key);
+          const raw = safeGetStorage(key);
           if (raw) {
             const parsed = JSON.parse(raw);
             return { visits: Number(parsed.visits) || 0, ordersSent: Number(parsed.ordersSent) || 0 };
@@ -647,7 +667,7 @@ HTML_PAGE = """<!DOCTYPE html>
 
     function loadCustomerInfo() {
       try {
-        const raw = localStorage.getItem(STORAGE_KEYS.customer);
+        const raw = safeGetStorage(STORAGE_KEYS.customer);
         const parsed = raw ? JSON.parse(raw) : {};
         return {
           name: (parsed.name || tgFirstName || '').trim(),
@@ -667,14 +687,18 @@ HTML_PAGE = """<!DOCTYPE html>
     }
 
     function flushStorageNow() {
-      const t = i18n[state.lang];
+      const t = i18n[state.lang] || i18n.uz;
       try {
-        localStorage.setItem(STORAGE_KEYS.state, JSON.stringify(state));
+        const serialized = JSON.stringify(state);
+        const ok = safeSetStorage(STORAGE_KEYS.state, serialized);
+        if (!ok) {
+          showToast(t.storageBlockedToast);
+        }
         return true;
       } catch (err) {
         try {
           const fallback = stripImagesForFallback(state);
-          localStorage.setItem(STORAGE_KEYS.state, JSON.stringify(fallback));
+          safeSetStorage(STORAGE_KEYS.state, JSON.stringify(fallback));
           state.products = fallback.products;
           showToast(t.storageFullNoImgToast);
           return true;
@@ -706,9 +730,7 @@ HTML_PAGE = """<!DOCTYPE html>
       const cleanName = (name || tgFirstName || '').trim();
       const cleanPhone = (phone || '').trim();
       customerInfo = { name: cleanName, phone: cleanPhone };
-      try {
-        localStorage.setItem(STORAGE_KEYS.customer, JSON.stringify(customerInfo));
-      } catch (e) {}
+      safeSetStorage(STORAGE_KEYS.customer, JSON.stringify(customerInfo));
     }
 
     function compressImageFile(file, maxDim = 760, quality = 0.72) {
@@ -755,8 +777,8 @@ HTML_PAGE = """<!DOCTYPE html>
     }
 
     analytics.visits += 1;
-    const isFirstVisit = !localStorage.getItem(STORAGE_KEYS.onboarded);
-    try { localStorage.setItem(STORAGE_KEYS.analytics, JSON.stringify(analytics)); } catch (e) {}
+    const isFirstVisit = !safeGetStorage(STORAGE_KEYS.onboarded);
+    safeSetStorage(STORAGE_KEYS.analytics, JSON.stringify(analytics));
 
     let adminUnlocked = false;
     let adminLoginStep = 1;
@@ -773,11 +795,12 @@ HTML_PAGE = """<!DOCTYPE html>
     let categoryToUnlock = null;
 
     function saveAnalytics() {
-      try { localStorage.setItem(STORAGE_KEYS.analytics, JSON.stringify(analytics)); } catch (e) {}
+      safeSetStorage(STORAGE_KEYS.analytics, JSON.stringify(analytics));
     }
 
     function showToast(msg) {
       const box = document.getElementById('toastBox');
+      if (!box) return;
       box.textContent = msg;
       box.classList.remove('hidden');
       clearTimeout(window.__toastTimer);
@@ -785,7 +808,8 @@ HTML_PAGE = """<!DOCTYPE html>
     }
 
     function formatPrice(num) {
-      return Number(num || 0).toLocaleString('ru-RU').replace(/,/g, ' ') + ' ' + i18n[state.lang].currencySuffix;
+      const langObj = i18n[state.lang] || i18n.uz;
+      return Number(num || 0).toLocaleString('ru-RU').replace(/,/g, ' ') + ' ' + langObj.currencySuffix;
     }
 
     function effectivePrice(prod) {
@@ -859,7 +883,7 @@ HTML_PAGE = """<!DOCTYPE html>
       }
       saveState(true);
       updateBadges();
-      showToast(i18n[state.lang].addedToast);
+      showToast((i18n[state.lang] || i18n.uz).addedToast);
     }
 
     function updateCartItemQty(index, delta) {
@@ -910,6 +934,7 @@ HTML_PAGE = """<!DOCTYPE html>
     }
 
     async function sendImagePayload(imageSrc, title, captionText) {
+      const t = i18n[state.lang] || i18n.uz;
       const finalSrc = imageSrc || buildShareCardDataUrl(title, captionText, '#B45309');
       try {
         const res = await fetch(finalSrc);
@@ -917,7 +942,7 @@ HTML_PAGE = """<!DOCTYPE html>
         const file = new File([blob], 'adraschi-amaki.png', { type: blob.type || 'image/png' });
         if (navigator.canShare && navigator.canShare({ files: [file] }) && typeof navigator.share === 'function') {
           await navigator.share({ title: title || getLocalizedCompanyField('name'), text: captionText || title, files: [file] });
-          showToast(i18n[state.lang].imgSentToast);
+          showToast(t.imgSentToast);
           return;
         }
       } catch (e) {}
@@ -932,11 +957,11 @@ HTML_PAGE = """<!DOCTYPE html>
       const cleanHandle = (state.company.telegram || '@adraschi').replace(/^@/, '');
       const tgUrl = `https://t.me/${encodeURIComponent(cleanHandle)}?text=${encodeURIComponent(captionText || title || '')}`;
       if (tg && typeof tg.openTelegramLink === 'function') { tg.openTelegramLink(tgUrl); }
-      showToast(i18n[state.lang].imgSentToast);
+      showToast(t.imgSentToast);
     }
 
     function sendSectionImage() {
-      const t = i18n[state.lang];
+      const t = i18n[state.lang] || i18n.uz;
       const activeCat = state.categories.find((c) => c.id === state.selectedCategoryId);
       const activeSub = state.subcategories.find((s) => s.id === state.selectedSubcategoryId);
       let sectionTitle = activeCat ? getLocalizedCategoryName(activeCat) : t.all;
@@ -968,7 +993,7 @@ HTML_PAGE = """<!DOCTYPE html>
     async function shareProductCard(prodId) {
       const prod = state.products.find((p) => p.id === prodId);
       if (!prod) return;
-      const t = i18n[state.lang];
+      const t = i18n[state.lang] || i18n.uz;
       const pName = getLocalizedProductField(prod, 'name');
       const pColor = getLocalizedProductField(prod, 'colorName');
       const variant = getVariantForProduct(prod);
@@ -996,7 +1021,7 @@ HTML_PAGE = """<!DOCTYPE html>
     }
 
     function buildOrderMessageText() {
-      const t = i18n[state.lang];
+      const t = i18n[state.lang] || i18n.uz;
       let total = 0;
       const lines = state.cart.map((item, idx) => {
         const lineSum = Math.round(item.qty * item.price);
@@ -1047,7 +1072,7 @@ HTML_PAGE = """<!DOCTYPE html>
       if (!state.cart.length) return;
       saveCustomerInfo(customerInfo.name, customerInfo.phone);
       const messageText = buildOrderMessageText();
-      const t = i18n[state.lang];
+      const t = i18n[state.lang] || i18n.uz;
       const igHandle = getCleanInstagramHandle();
 
       analytics.ordersSent += 1;
@@ -1098,11 +1123,11 @@ HTML_PAGE = """<!DOCTYPE html>
         document.execCommand('copy');
         document.body.removeChild(ta);
       }
-      showToast(i18n[state.lang].copiedToast);
+      showToast((i18n[state.lang] || i18n.uz).copiedToast);
     }
 
     function updateOnboardingTexts() {
-      const t = i18n[state.lang];
+      const t = i18n[state.lang] || i18n.uz;
       document.getElementById('onboardTitle').textContent = t.onboardTitle;
       document.getElementById('onboardDesc').textContent = t.onboardDesc;
       document.getElementById('step1Title').textContent = t.step1Title;
@@ -1118,7 +1143,7 @@ HTML_PAGE = """<!DOCTYPE html>
       if (isFirstVisit) return;
       if (!Array.isArray(state.news) || !state.news.length) return;
       const latest = state.news[0];
-      const t = i18n[state.lang];
+      const t = i18n[state.lang] || i18n.uz;
       const nameToGreet = (customerInfo.name || tgFirstName || '').trim();
 
       document.getElementById('latestNewsBadge').textContent = getLocalizedNewsField(latest, 'badge') || t.latestNewsHeader;
@@ -1143,7 +1168,7 @@ HTML_PAGE = """<!DOCTYPE html>
     }
 
     function updateBadges() {
-      const t = i18n[state.lang];
+      const t = i18n[state.lang] || i18n.uz;
       document.getElementById('brandTitle').textContent = getLocalizedCompanyField('name');
       document.getElementById('brandSubtitle').textContent = t.brandSub;
       document.getElementById('openAdminBtn').textContent = t.adminBtn;
@@ -1213,7 +1238,7 @@ HTML_PAGE = """<!DOCTYPE html>
     }
 
     function renderCatalog() {
-      const t = i18n[state.lang];
+      const t = i18n[state.lang] || i18n.uz;
       const activeProducts = state.products.filter((p) => p.active !== false);
 
       const availableSubs =
@@ -1416,7 +1441,7 @@ HTML_PAGE = """<!DOCTYPE html>
     }
 
     function renderNews() {
-      const t = i18n[state.lang];
+      const t = i18n[state.lang] || i18n.uz;
       if (!state.news || !state.news.length) {
         return `<div class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl p-6 text-center text-xs text-[#6E5C4F]">${t.noNews}</div>`;
       }
@@ -1470,7 +1495,7 @@ HTML_PAGE = """<!DOCTYPE html>
     }
 
     function renderCart() {
-      const t = i18n[state.lang];
+      const t = i18n[state.lang] || i18n.uz;
       if (!state.cart.length) {
         return `
           <div class="bg-[#FFFDF9] border border-[#E5D8C5] rounded-2xl p-7 text-center space-y-3 mt-4">
@@ -1557,7 +1582,7 @@ HTML_PAGE = """<!DOCTYPE html>
     }
 
     function renderAbout() {
-      const t = i18n[state.lang];
+      const t = i18n[state.lang] || i18n.uz;
       const c = state.company;
       const cleanPhone = (c.phone || '97-788-88-84').replace(/[^\d+]/g, '');
       const cleanTg = (c.telegram || '@adraschi').replace(/^@/, '');
@@ -1614,18 +1639,26 @@ HTML_PAGE = """<!DOCTYPE html>
     }
 
     function render() {
-      updateBadges();
-      const main = document.getElementById('mainContent');
-      if (state.activeTab === 'catalog') {
-        main.innerHTML = renderCatalog();
-      } else if (state.activeTab === 'news') {
-        main.innerHTML = renderNews();
-      } else if (state.activeTab === 'cart') {
-        main.innerHTML = renderCart();
-      } else if (state.activeTab === 'about') {
-        main.innerHTML = renderAbout();
+      try {
+        updateBadges();
+        const main = document.getElementById('mainContent');
+        if (!main) return;
+        if (state.activeTab === 'catalog') {
+          main.innerHTML = renderCatalog();
+        } else if (state.activeTab === 'news') {
+          main.innerHTML = renderNews();
+        } else if (state.activeTab === 'cart') {
+          main.innerHTML = renderCart();
+        } else if (state.activeTab === 'about') {
+          main.innerHTML = renderAbout();
+        }
+        bindDynamicEvents();
+      } catch (err) {
+        const main = document.getElementById('mainContent');
+        if (main) {
+          main.innerHTML = `<div class="bg-[#FFFDF9] border border-red-300 rounded-2xl p-4 text-xs text-red-700">Render xatosi: ${err && err.message ? err.message : err}</div>`;
+        }
       }
-      bindDynamicEvents();
     }
 
     function bindDynamicEvents() {
@@ -1815,7 +1848,7 @@ HTML_PAGE = """<!DOCTYPE html>
 
     function renderAdminModal() {
       const card = document.getElementById('adminModalCard');
-      const t = i18n[state.lang];
+      const t = i18n[state.lang] || i18n.uz;
       const masterCode = (state.auth && state.auth.masterCode) || 'adraschi';
       const numericPin = (state.auth && state.auth.numericPin) || '1234';
 
@@ -2475,7 +2508,7 @@ HTML_PAGE = """<!DOCTYPE html>
     document.getElementById('openAdminBtn').addEventListener('click', openAdminModal);
 
     document.getElementById('closeOnboardingBtn').addEventListener('click', () => {
-      try { localStorage.setItem(STORAGE_KEYS.onboarded, '1'); } catch (e) {}
+      safeSetStorage(STORAGE_KEYS.onboarded, '1');
       document.getElementById('onboardingModal').classList.add('hidden');
     });
 
